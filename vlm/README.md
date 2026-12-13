@@ -16,6 +16,11 @@
 
 ## 다른 머신에서 빌드하기
 
+가장 쉬운 길은 GitHub Actions 입니다 — `docs/build-apk.yml` 이 ubuntu-latest(16GB)에서
+이 스크립트를 돌려 `libdiagramvlm.so` 를 만들고, 같은 APK 에 넣어 Release 에 올립니다
+(vlm 단계가 실패해도 APK 는 나옵니다 — 그러면 1단계만 동작).
+직접 빌드하려면:
+
 ```sh
 # 메모리 8GB 이상, cmake·make·NDK r27·Rust 1.95+
 cd vlm && sh build-android.sh

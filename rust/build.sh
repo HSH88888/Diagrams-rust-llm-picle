@@ -27,10 +27,19 @@ if [ -z "$HOST_LINKER" ]; then
     fi
 fi
 
-export CARGO_HOME=${CARGO_HOME:-/workspace/.cargo}
-export RUSTUP_HOME=${RUSTUP_HOME:-/workspace/.rustup}
+# ── 도구 경로 — 이 작업 컨테이너(/workspace/…)와 GitHub 우분투 런처($HOME) 둘 다 ──
+# 우분투 런처에는 /workspace 가 없어서 예전 기본값을 그대로 쓰면 권한 오류로 죽는다.
+DEF_HOME=${HOME:-/root}
+DEF_CARGO=$DEF_HOME/.cargo
+DEF_RUSTUP=$DEF_HOME/.rustup
+DEF_TARGET=$DEF_HOME/.cargo-target/dg
+[ -d /workspace/.cargo ] && DEF_CARGO=/workspace/.cargo
+[ -d /workspace/.rustup ] && DEF_RUSTUP=/workspace/.rustup
+[ -d /workspace/.cargo-target ] && DEF_TARGET=/workspace/.cargo-target/dg
+export CARGO_HOME=${CARGO_HOME:-$DEF_CARGO}
+export RUSTUP_HOME=${RUSTUP_HOME:-$DEF_RUSTUP}
 export PATH="$CARGO_HOME/bin:$PATH"
-export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/workspace/.cargo-target/dg}
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$DEF_TARGET}
 WORK="$ROOT/build-tmp"
 mkdir -p "$WORK"
 
@@ -41,7 +50,17 @@ fi
 
 if [ "${1:-}" = "--host" ]; then
     mkdir -p "$ROOT/build/host-lib"
-    JDK=${JAVA_HOME:-/workspace/toolchain/jdk-17.0.21.1+2}
+    # JDK: JAVA_HOME → 이 컨테이너의 toolchain → javac 이 있는 곳 순서로 찾는다
+    JDK=${JAVA_HOME:-}
+    if [ -z "$JDK" ]; then
+        for d in /workspace/toolchain/jdk-*; do
+            [ -d "$d" ] && JDK=$d
+        done
+    fi
+    if [ -z "$JDK" ] && command -v javac >/dev/null 2>&1; then
+        JDK=$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")
+    fi
+    [ -n "$JDK" ] || { echo "!! JDK(JAVA_HOME)를 찾지 못했습니다" >&2; exit 1; }
     JNI_INC="$JDK/include"
     WRAP="$WORK/host-clang.sh"
     printf '#!/bin/sh\nexec %s "$@"\n' "$HOST_LINKER" > "$WRAP"

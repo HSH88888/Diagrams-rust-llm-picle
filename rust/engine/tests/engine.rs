@@ -315,9 +315,35 @@ fn broken_vision_answer_leaves_stage_one_untouched() {
 }
 
 #[test]
+fn vision_summary_reaches_the_json() {
+    let img = synthetic_diagram();
+    let a = eng::analyze(&img, "/tmp/dg-test-empty.txt");
+    let s = a.scale.max(1) as f32;
+    let n = &a.graph.nodes[0];
+    let json = format!(
+        "{{\"title\":\"수배전 계통도\",\n\
+          \"summary\":\"한전 전력을 받아 변압기로 낮춰 각 반으로 보내는 계통도입니다.\",\n\
+          \"components\":[{{\"label\":\"DS\",\"kind\":\"source\",\"bbox\":[{},{},{},{}]}}]}}",
+        (n.x as f32 / s) as i32,
+        (n.y as f32 / s) as i32,
+        (n.w as f32 / s).max(2.0) as i32,
+        (n.h as f32 / s).max(2.0) as i32
+    );
+    let v = eng::analyze_with_vision(&img, "/tmp/dg-test-empty.txt", "", &json);
+    let (applied, _) = v.vis.clone().expect("비전 결과가 없습니다");
+    assert!(applied.summary.contains("변압기"), "해석이 앉지 않았습니다: {:?}", applied.summary);
+    let out = eng::analysis_json(&v);
+    assert!(
+        out.contains("\"summary\":\"한전 전력을 받아 변압기로"),
+        "JSON 에 회로 해석이 없습니다: {out}"
+    );
+}
+
+#[test]
 fn vision_prompt_carries_the_image_size() {
     let p = eng::vision::prompt(1080, 660);
     assert!(p.contains("1080 x 660"));
     assert!(p.contains("\"components\""));
     assert!(p.contains("\"flows\""));
+    assert!(p.contains("\"summary\""));
 }

@@ -1,4 +1,4 @@
-//! v2.0.0 — 2단계 하이브리드 판독.
+//! v2.0.2 — 2단계 하이브리드 판독.
 //!
 //! 1단계(`lines.rs`)는 종이의 모든 획을 95~99% 따라가 선을 남긴다. 2단계는
 //! 비전 모델(Qwen3.5-4B)이 사진에서 읽은 **진짜 부품 이름과 흐름 방향**을
@@ -37,6 +37,8 @@ pub struct Flow {
 #[derive(Clone, Debug, Default)]
 pub struct Reply {
     pub title: String,
+    /// v2.0.2 — 이 회로/계통도가 무엇인지와 전체 흐름을 한국어 2~3문장으로 쓴 해석
+    pub summary: String,
     pub components: Vec<Component>,
     pub flows: Vec<Flow>,
     /// 답에서 읽지 못한 줄 수(진단용)
@@ -59,6 +61,8 @@ pub struct Applied {
     /// 사진 밖 좌표라 버린 부품 수
     pub out_of_bounds: usize,
     pub title: String,
+    /// v2.0.2 — 모델이 쓴 한국어 회로 해석(없으면 빈 문자열)
+    pub summary: String,
     pub labels: Vec<Label>,
     pub links: Vec<Link>,
 }
@@ -102,6 +106,7 @@ pub fn prompt(w: usize, h: usize) -> String {
          사진 크기는 {w} x {h} 픽셀이다. 사진에 실제로 인쇄된 것만 읽고, 없는 부품은 만들지 마라.\n\
          다음 JSON 하나만 출력하라. 설명문·인사·코드블록 표시(```)는 쓰지 마라.\n\
          {{\"title\":\"도면 제목(모르면 \\\"\\\")\",\n\
+          \"summary\":\"이 회로/계통도가 무엇인지와 전체 흐름을 한국어 2~3문장으로 쉽게 설명\",\n\
           \"components\":[{{\"label\":\"인쇄된 이름 그대로(DS, PF, CB, CT, PT, L1, L2, L3, T1, M1, 변압기, 전등, 펌프, 밸브, 실린더 …)\",\n\
                           \"kind\":\"transformer|breaker|fuse|meter|busbar|panel|source|load|motor|tank|pump|valve|hx|boiler|chiller|cooling_tower|ahu|fan|duct|damper|instrument|controller|silo|hopper|blower|sensor|processor|decision|output|display|other 중 하나\",\n\
                           \"bbox\":[x,y,w,h],\"conf\":0.0}}],\n\
@@ -111,7 +116,10 @@ pub fn prompt(w: usize, h: usize) -> String {
          2) label 은 사진에 인쇄된 글자를 그대로 쓴다(대소문자 유지). 읽을 수 없으면 그 부품은 넣지 마라.\n\
          3) flows 는 화살표·밸브·펌프 토출처럼 **방향이 사진에서 확인되는** 연결만 넣는다. 애매하면 넣지 마라.\n\
          4) 같은 label 이 여러 개면 뒤에 번호를 붙여 구분한다(L1-1, L1-2).\n\
-         5) 최대 120개 부품, 200개 흐름까지만. 확신이 없으면 conf 를 0.5 아래로 써라."
+         5) 최대 120개 부품, 200개 흐름까지만. 확신이 없으면 conf 를 0.5 아래로 써라.\n\
+         6) summary 는 부품 이름을 죽 나열하지 말고, 이 도면이 무엇을 하는 설비인지와 \
+         전력·물·공기·신호가 어디서 들어와 어디로 흐르는지를 **쉬운 한국어 2~3문장**으로 쓴다. \
+         읽을 수 없으면 \\\"\\\" 로 둔다."
     )
 }
 
@@ -234,6 +242,16 @@ pub fn parse(reply: &str) -> Option<Reply> {
             break;
         }
     }
+    // v2.0.2 — 회로 해석. 모델이 다른 이름으로 내놓아도 받아 준다
+    for k in ["summary", "explanation", "해석", "설명"] {
+        if let Some(s) = v.get(k).and_then(|x| x.as_str()) {
+            let t = s.trim();
+            if !t.is_empty() {
+                out.summary = t.to_string();
+                break;
+            }
+        }
+    }
     let comps = ["components", "parts", "부품"]
         .iter()
         .find_map(|k| v.get(k))
@@ -294,7 +312,8 @@ pub fn parse(reply: &str) -> Option<Reply> {
             .unwrap_or(0.6);
         out.flows.push(Flow { from, to, medium, conf });
     }
-    if out.components.is_empty() && out.flows.is_empty() {
+    // 해석만 있어도 쓸모가 있다(부품 없이 "이 도면은 무엇" 인지 알려 준다)
+    if out.components.is_empty() && out.flows.is_empty() && out.summary.is_empty() {
         return None;
     }
     Some(out)
@@ -307,7 +326,11 @@ pub fn parse(reply: &str) -> Option<Reply> {
 /// * 흐름은 그 두 부품을 잇는 따라간 선을 찾아 방향을 정한다
 /// * 사진 밖 좌표는 버린다
 pub fn apply(g: &mut Graph, inf: &mut Inference, trace: &crate::lines::LineTrace, reply: &Reply) -> Applied {
-    let mut out = Applied { title: reply.title.clone(), ..Default::default() };
+    let mut out = Applied {
+        title: reply.title.clone(),
+        summary: reply.summary.clone(),
+        ..Default::default()
+    };
     let s = g.scale.max(1) as f32;
     let (gw, gh) = (g.w as f32, g.h as f32);
     let iw = gw / s;
@@ -624,6 +647,53 @@ mod tests {
     fn garbage_is_rejected() {
         assert!(parse("죄송합니다, 도면을 읽을 수 없습니다.").is_none());
         assert!(parse("{\"components\":[],\"flows\":[]}").is_none());
+    }
+
+    #[test]
+    fn reads_the_korean_summary() {
+        let r = parse(
+            r#"{"title":"수배전 계통도","summary":"한전 22.9kV 를 받아 변압기로 낮춰 각 반에 보내는 수배전 계통도입니다. 전력은 DS 에서 T1 을 거쳐 CB1 을 지나 L1 모선으로 흐릅니다.",
+                "components":[{"label":"DS","kind":"source","bbox":[10,10,100,60]}]}"#,
+        )
+        .unwrap();
+        assert!(r.summary.starts_with("한전 22.9kV"));
+        assert!(r.summary.ends_with("흐릅니다."));
+    }
+
+    #[test]
+    fn summary_falls_back_to_explanation() {
+        let r = parse(
+            r#"{"explanation":"냉수 펌프가 냉각탑으로 물을 보내는 계통입니다.",
+                "components":[{"label":"P1","kind":"pump","bbox":[10,10,80,80]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(r.summary, "냉수 펌프가 냉각탑으로 물을 보내는 계통입니다.");
+    }
+
+    #[test]
+    fn summary_alone_is_still_a_reply() {
+        let r = parse(r#"{"summary":"전등 3개를 켜는 간단한 분전반 도면입니다."}"#).unwrap();
+        assert_eq!(r.components.len(), 0);
+        assert!(r.summary.contains("분전반"));
+        // 요약도 없으면 여전히 깨진 답이다
+        assert!(parse("{\"components\":[],\"flows\":[]}").is_none());
+    }
+
+    #[test]
+    fn applied_carries_the_summary() {
+        let r = reply();
+        let a = Applied { summary: r.summary.clone(), ..Default::default() };
+        assert_eq!(a.summary, r.summary);
+        // 모델이 요약을 안 줘도 기본값은 빈 문자열이다(화면은 이때 카드를 숨긴다)
+        assert!(Applied::default().summary.is_empty());
+    }
+
+    #[test]
+    fn prompt_asks_for_the_korean_summary() {
+        let p = prompt(800, 600);
+        assert!(p.contains("\"summary\""));
+        assert!(p.contains("2~3문장"));
+        assert!(p.contains("800 x 600"));
     }
 
     #[test]

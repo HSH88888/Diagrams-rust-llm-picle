@@ -1,10 +1,12 @@
-# 🧠 Rust LLM Diagram Brain 2.0.1
+# 🧠 Rust LLM Diagram Brain 2.0.2
 
 **순수 Rust(std만, 외부 크레이트 0개)로 읽는 계통도 뇌** — 사진을 넣으면 선을 눅여(누끼)
 상자·기호·**배관 폴리라인**을 뽑고, **진짜 Transformer Encoder**(학습된 25,785개 가중치)가
 부품 종류·흐름 방향·매체를 판단해 **계통 색으로 흐르는 애니메이션**과 깨끗한 재작도를 그립니다.
 2.0.0 은 여기에 **2단계(비전 판독)** 를 더했습니다 — 판독 JSON 이 오면 실제 이름(DS·CB·L1·펌프…)과
 흐름 방향을 **1단계가 따라간 선 위에** 앉히고, 확인되지 않은 과검출 상자는 숨깁니다.
+2.0.2 는 판독에 **한국어 회로 해석**(`summary`)을 붙였습니다 — 「이 계통도가 무엇이고 흐름이 어떻게 되는지」를
+도면 바로 아래 **4B 회로 해석** 카드에 두세 문장으로 보여 줍니다.
 사람이 이름·종류·방향을 고치면 그 자리에서 뇌가 배워(`brain_learn.txt`) 다시 순위를 바꿉니다.
 
 ```
@@ -14,13 +16,35 @@
 
 ## 받기
 
-- **APK**: `diagrams-rust-llm-picle-2.0.1.apk` (versionCode 6 · arm64-v8a · 서명됨) — 채팅으로 받아 폰에 설치
+- **APK**: `diagrams-rust-llm-picle-2.0.2.apk` (versionCode 7 · arm64-v8a · 서명됨) — 채팅으로 받아 폰에 설치
+- **자동 빌드**: `docs/build-apk.yml` — GitHub Actions 에서 엔진 + vlm + 서명 APK 를 만들어 Release 에 올립니다
+  (`.github/workflows/` 에는 커밋하지 않습니다 — 저장소 토큰에 `workflows` 권한이 없어 푸시가 거부됩니다).
+  GitHub 웹 `Actions → New workflow` 에 이 파일 내용을 붙여 넣으면 그때부터 자동으로 돕니다.
+- **미리보기 (v2.0.2 회로 해석)**: `diagrams-v202-vision-summary.png` (세로 — 도면 아래 「4B 회로 해석」 카드),
+  `diagrams-v202-vision-summary-landscape.png` (가로 1:2 — 왼쪽 패널에 같은 카드)
 - **미리보기 (v2.0.1 모델 창)**: `diagrams-v201-model-running.png` (받는 중 — 전체·파일 막대와 MB/s),
   `diagrams-v201-model-failed.png` (실패 문구가 창 안에 남는다), `diagrams-v201-model-done.png` (완료)
 - **미리보기 (v2.0.0)**: `diagrams-v200-landscape.png` (가로 1:2), `diagrams-v200-vision.png`
   (2단계 판독이 따라간 선 위에 앉은 화면), `diagrams-v200-model.png` (모델 창), `diagrams-v200-samples.png` (샘플 창)
 - v1.1.2 미리보기: `diagrams-v112-preview-lines.png`, `diagrams-v112-elec-screen.png`, 실제 도면 3장
   `diagrams-v112-elec-test.png` · `diagrams-v112-hvac-test.png` · `diagrams-v112-ash-test.png`
+
+## 2.0.2 — 2단계 판독에 한국어 회로 해석 + 자동 빌드 워크플로
+
+1. **`summary` 를 지시문에 넣었습니다** — `dg_vision_prompt` 가 이제 `"summary"` 를 함께 요구합니다:
+   "이 회로/계통도가 무엇인지와 전체 흐름을 **한국어 2~3문장**으로 쉽게 설명". 부품 이름을 죽 나열하지 말고
+   무엇을 하는 설비이고 전력·물·공기·신호가 어디서 어디로 흐르는지 쓰라고 규칙 6)에 못박았습니다.
+2. **엔진이 `summary` 를 읽어 JSON 에 싣습니다** — `vision::parse` 가 `"summary"`(없으면 `"explanation"`)를 꺼내
+   `dg_analyze_vision` 의 `"vision"` 블록에 `"summary":"…"` 로 넣습니다. 부품·흐름 없이 해석만 온 답도 받습니다.
+3. **앱 화면에 「4B 회로 해석」 카드** — `VisionInfo.summary` 를 도면 **바로 아래**(세로 화면)와
+   **왼쪽 패널**(가로 1:2 화면)에 두세 문장 카드로 보여 줍니다(접기/펼치기, 모델 이름 표시).
+   해석이 비어 있으면 카드는 뜨지 않습니다.
+4. **가로 패널에서 판독 줄이 찌그러지던 문제를 고쳤습니다** — 좁은 폭에서 제목이 다른 칸을 밀어내
+   "이름 교정 5" 가 한 글자씩 세로로 쌓였습니다. 제목이 폭을 나눠 갖고(weight), 두 줄까지 말줄임으로 줄입니다.
+5. **`docs/build-apk.yml`** — ubuntu-latest(16GB)에서 ① 엔진 시험 + arm64 `.so` ② vlm(4B 런타임)
+   ③ 서명 release APK ④ Actions artifact + Release 업로드. vlm 단계는 실패해도 APK 는 나옵니다.
+   `rust/build.sh`·`vlm/build-android.sh` 도 런처 환경(`$HOME`, `JAVA_HOME`, `CARGO_TARGET_DIR`)에서 돌게 고쳤습니다
+   — 예전 스크립트는 `/workspace/…` 경로와 `$ROOT/target`(vlm 은 `vlm/target` 에 생김)을 전제로 했습니다.
 
 ## 2.0.1 — 모델 내려받기 수리(리다이렉트·진행률·오류 표시)
 
@@ -175,18 +199,22 @@ sh rust/build.sh
 # → app/build/outputs/apk/release/app-release.apk
 ```
 
+**GitHub Actions 로 빌드** — `docs/build-apk.yml` 을 GitHub 웹(`Actions → New workflow`)에 붙여 넣으면
+main 에 푸시할 때마다 엔진·vlm·APK 를 만들고 Release 에 올립니다. 서명키는 비밀값 `KEYSTORE_BASE64`
+(`base64 -w0 app/diagram-brain.keystore`)로 넣습니다. 없으면 서명 없이 빌드하고 경고만 남깁니다.
+
 서명키(`app/diagram-brain.keystore`)는 저장소에 올리지 않습니다. 키가 없으면 서명 없이 빌드됩니다.
 
 ## 시험
 
-- `cargo test` — **37개**: PNG 왕복, 누끼, 상자/연결 추출, 뇌(역할·단계·신뢰), 사람 교정·방향 학습,
+- `cargo test` — **43개**: PNG 왕복, 누끼, 상자/연결 추출, 뇌(역할·단계·신뢰), 사람 교정·방향 학습,
   재작도, 샘플 4종, 외부 크레이트 0개, Transformer 가중치 내장·사용, 작은 사진 확대·웨이포인트, 계통 묶음,
-  역전파 수치 미분 검사, **JSON 읽기 5개**, **2단계 판독 8개**(답 파싱·종류 사전·정규화 bbox·이름 앉기·흐름→선·
-  깨진 답이면 1단계 유지·지시문), **모델 5개**(SHA-256 벡터·GGUF 머리·이어받기 위치·계획)
-- `./gradlew :app:testDebugUnitTest` — **39개** (Robolectric + JVM): JNI 로드·자체시험, display list 렌더, 분석 JSON,
+  역전파 수치 미분 검사, **JSON 읽기 5개**, **2단계 판독 14개**(답 파싱·종류 사전·정규화 bbox·이름 앉기·흐름→선·
+  깨진 답이면 1단계 유지·지시문·**한국어 해석 파싱/대체 키/해석만 온 답/JSON 출력**), **모델 5개**(SHA-256 벡터·GGUF 머리·이어받기 위치·계획)
+- `./gradlew :app:testDebugUnitTest` — **51개**(1개는 사진 없을 때 건너뜀 · Robolectric + JVM): JNI 로드·자체시험, display list 렌더, 분석 JSON,
   노드 삭제/추가/연결, SVG 한글, 교정 학습, 줌/팬 계산 7개, 전체화면 방향 요청/복귀,
-  **2단계 판독 파싱 4개**, **모델 계획/상태/진행률 + 가로 1:2 분할 5개**,
-  화면 12장 (샘플 분석·재작도·가로 전체화면·실제 사진 3장·**가로 1:2**·**2단계 판독**·**모델 창**·**샘플 창**)
+  **2단계 판독 파싱 5개**(해석 포함·해석 없음/공백·깨진 답), **모델 계획/상태/진행률 + 가로 1:2 분할 5개**,
+  화면 14장 (샘플 분석·재작도·가로 전체화면·실제 사진 3장·가로 1:2·2단계 판독·모델 창·**회로 해석 카드 세로/가로**·샘플 창)
 
 ## 실제 계통도 10장 벤치마크 (v1.1 · 2026-12-13)
 
@@ -200,7 +228,8 @@ v1.1 은 여기에 **작은 사진 확대 · 배관 웨이포인트 · 계통 �
 ## 한계 (솔직하게)
 
 - **엔진 자체의 글자 인식(OCR)은 없습니다.** 1단계는 라벨 "TR-1" 을 읽지 않고 모양·연결·위치·색으로 종류를 추론합니다.
-  실제 이름은 **2단계 판독**(4B 런타임 또는 붙여넣은 판독 JSON)이 앉힙니다. 4B 런타임은 이 APK 에 없습니다(`vlm/README.md`).
+  실제 이름과 한국어 회로 해석은 **2단계 판독**(4B 런타임 또는 붙여넣은 판독 JSON)이 앉힙니다. 채팅으로 받는 APK 에는 4B 런타임이 없고,
+  `docs/build-apk.yml` 로 빌드한 APK 에는 들어갈 수 있습니다(`vlm/README.md`).
   그래서 실제 공조 사진에서 냉각탑을 '여과기'로 부르는 식의 오분류가 남습니다(앱에서 고치면 학습됩니다).
 - 손으로 그린 단선도처럼 **작은 기호만 늘어선 도면**은 노드가 적게 잡힙니다(`sl_wiring`: 2/8).
 - 자세한 Transformer 구조·학습은 `docs/transformer.md`.

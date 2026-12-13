@@ -409,7 +409,7 @@ pub fn analysis_json(a: &Analysis) -> String {
     match &a.vis {
         Some((v, model)) => {
             o.push_str(&format!(
-                ",\"vision\":{{\"active\":1,\"model\":\"{}\",\"matched\":{},\"extra\":{},\"flows\":{},\"flowsLost\":{},\"relabeled\":{},\"oob\":{},\"title\":\"{}\",\"labels\":[",
+                ",\"vision\":{{\"active\":1,\"model\":\"{}\",\"matched\":{},\"extra\":{},\"flows\":{},\"flowsLost\":{},\"relabeled\":{},\"oob\":{},\"title\":\"{}\",\"summary\":\"{}\",\"labels\":[",
                 json_escape(model),
                 v.matched,
                 v.extra,
@@ -417,7 +417,8 @@ pub fn analysis_json(a: &Analysis) -> String {
                 v.flows_lost,
                 v.relabeled,
                 v.out_of_bounds,
-                json_escape(&v.title)
+                json_escape(&v.title),
+                json_escape(&v.summary)
             ));
             for (k, l) in v.labels.iter().enumerate() {
                 if k > 0 {

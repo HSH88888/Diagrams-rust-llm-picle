@@ -43,6 +43,8 @@ data class VisionLink(
 data class VisionInfo(
     val model: String,
     val title: String,
+    /** v2.0.2 — 이 회로/계통도가 무엇인지와 전체 흐름을 한국어 2~3문장으로 쓴 해석(없으면 빈 문자열) */
+    val summary: String = "",
     val matched: Int,
     val extra: Int,
     val flows: Int,
@@ -52,6 +54,8 @@ data class VisionInfo(
     val links: List<VisionLink>,
 ) {
     val parts: Int get() = matched + extra
+    /** 화면에 띄울 회로 해석이 있는가 */
+    val hasSummary: Boolean get() = summary.isNotBlank()
     /** 화면 요약 한 줄 */
     fun headline(): String =
         "$model 판독 · 부품 $parts (맞춤 $matched · 새 이름표 $extra) · 흐름 ${flows + flowsLost} (선에 앉힘 $flows)"
@@ -101,6 +105,7 @@ object VisionParser {
         return VisionInfo(
             model = v.optString("model", "Qwen3.5-4B"),
             title = v.optString("title"),
+            summary = v.optString("summary").trim(),
             matched = v.optInt("matched", 0),
             extra = v.optInt("extra", 0),
             flows = v.optInt("flows", 0),
@@ -278,7 +283,7 @@ object HttpFetch {
                 readTimeout = 30_000
                 instanceFollowRedirects = false
                 useCaches = false
-                setRequestProperty("User-Agent", "DiagramBrain/2.0.1")
+                setRequestProperty("User-Agent", "DiagramBrain/2.0.2")
                 setRequestProperty("Accept", "*/*")
                 // 압축을 끄면 Content-Length 가 실제 바이트 수와 같아 진행률이 정확하다
                 setRequestProperty("Accept-Encoding", "identity")

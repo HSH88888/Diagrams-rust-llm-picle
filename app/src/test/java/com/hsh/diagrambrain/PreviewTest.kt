@@ -369,6 +369,68 @@ class PreviewTest {
         assertTrue("판독을 껐는데 남아 있습니다", state.vision == null)
     }
 
+    /* ── v2.0.2 ─────────────────────────────────────────────────────── */
+
+    /** 1단계가 찾은 상자들에 이름을 붙이고 한국어 회로 해석까지 담은 판독 답 (모델이 낸 것과 같은 모양) */
+    private fun visionReply(a0: Analysis, summary: String): String {
+        val names = listOf(
+            "DS" to "source", "TR-1" to "transformer", "CB1" to "breaker",
+            "L1" to "busbar", "M1" to "motor",
+        )
+        val comps = a0.nodes.take(5).mapIndexed { i, n ->
+            val (label, kind) = names[i % names.size]
+            """{"label":"$label","kind":"$kind","bbox":[${n.x},${n.y},${n.w.coerceAtLeast(2)},${n.h.coerceAtLeast(2)}],"conf":0.9}"""
+        }
+        return """{"model":"Qwen3.5-4B","title":"수배전 계통도","summary":"$summary","components":[${comps.joinToString(",")}],"flows":[]}"""
+    }
+
+    private val circuitSummary =
+        "한전에서 들어온 22.9kV 전력을 변압기 TR-1 로 낮춰 차단기 CB1 을 거쳐 L1 모선으로 보내는 수배전 계통도입니다. " +
+            "L1 에서는 전등과 전동기 M1 쪽으로 전력이 나뉘어 흐르고, 사고가 나면 CB1 이 먼저 떨어져 뒤쪽을 보호합니다."
+
+    /** v2.0.2 — 도면 바로 아래에 붙는 **4B 회로 해석** 카드 (세로 화면) */
+    @Test
+    fun visionSummaryCardScreen() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val state = AppState(app)
+        state.init()
+        state.loadSample(0)
+        waitFor(state, 60000)
+        val a0 = state.analysis ?: error("샘플 분석 실패")
+        state.applyVision(visionReply(a0, circuitSummary))
+        waitFor(state, 90000)
+        val v = state.vision ?: error("2단계 판독이 앉지 않았습니다")
+        println("SUMMARY toolong=${v.summary.length} text=${v.summary}")
+        assertTrue("회로 해석이 비었습니다", v.hasSummary)
+        assertTrue("해석이 잘렸습니다", v.summary.contains("수배전 계통도"))
+        assertTrue("부품이 상자에 앉지 않았습니다: ${v.matched}", v.matched >= 3)
+        state.view = 2
+        state.phase = 0.4f
+        render("diagrams-v202-vision-summary.png") {
+            DiagramTheme { DiagramApp(state) }
+        }
+    }
+
+    /** v2.0.2 — 가로 1:2 화면에서는 왼쪽 패널에 같은 카드가 들어간다 */
+    @Test
+    @Config(sdk = [34], qualifiers = "ko-rKR-w914dp-h411dp-land-xhdpi")
+    fun visionSummaryCardLandscapeScreen() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val state = AppState(app)
+        state.init()
+        state.loadSample(0)
+        waitFor(state, 60000)
+        val a0 = state.analysis ?: error("샘플 분석 실패")
+        state.applyVision(visionReply(a0, circuitSummary))
+        waitFor(state, 90000)
+        assertTrue("회로 해석이 비었습니다", state.vision?.hasSummary == true)
+        state.view = 2
+        state.phase = 0.35f
+        render("diagrams-v202-vision-summary-landscape.png") {
+            DiagramTheme { DiagramApp(state) }
+        }
+    }
+
     /** 모델 창 — 런타임 없는 빌드에서도 내려받기·검증·JSON 붙여넣기가 보인다 */
     @Test
     fun modelDialogScreen() {

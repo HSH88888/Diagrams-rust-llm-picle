@@ -12,8 +12,8 @@ android {
         applicationId = "com.hsh.diagrambrain"
         minSdk = 26
         targetSdk = 34
-        versionCode = 6
-        versionName = "2.0.1"
+        versionCode = 7
+        versionName = "2.0.2"
         resourceConfigurations += listOf("ko", "en")
         // 엔진(.so)은 폰(arm64)에만 싣는다
         ndk { abiFilters += listOf("arm64-v8a") }
@@ -60,8 +60,11 @@ android {
             it.systemProperty("java.library.path", file("$rootDir/build/host-lib").absolutePath)
             val tmp = file("$rootDir/build/tmp-test").apply { mkdirs() }
             it.systemProperty("java.io.tmpdir", tmp.absolutePath)
-            it.systemProperty("robolectric.dependency.dir", file("$rootDir/build/robolectric").apply { mkdirs() }.absolutePath)
-            it.systemProperty("robolectric.offline", "true")
+            // Robolectric 의 android-all jar — 있으면 그것만 쓰고(오프라인), 없으면(CI 첫 빌드) 받아 오게 둔다
+            val robodir = file("$rootDir/build/robolectric").apply { mkdirs() }
+            val hasRoboJar = robodir.listFiles()?.any { it.name.endsWith(".jar") } == true
+            it.systemProperty("robolectric.dependency.dir", robodir.absolutePath)
+            it.systemProperty("robolectric.offline", if (hasRoboJar) "true" else "false")
         }
     }
 

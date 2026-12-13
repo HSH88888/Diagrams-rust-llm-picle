@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -75,6 +76,9 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -367,6 +371,7 @@ private fun AnalyzeTab(
         Box(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 10.dp, vertical = 4.dp)) {
             AnalyzeCanvas(state, onSelect, pendingConnect, onConnectTarget)
         }
+        CircuitSummaryCard(state, maxHeight = 104.dp)
         state.analysis?.let { a -> SummaryStrip(a) }
     }
 }
@@ -480,21 +485,85 @@ private fun VisionStrip(state: AppState) {
         modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp),
         shape = RoundedCornerShape(8.dp),
     ) {
-        Row(Modifier.padding(horizontal = 8.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            // v2.0.2 — 좁은 가로 화면에서도 제목이 다른 칸을 밀어내지 않게 폭을 나눠 가진다
             Text(
                 v?.headline() ?: "2단계 판독 JSON 준비됨",
                 fontSize = 10.sp,
+                lineHeight = 13.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
                 color = if (v != null) Color(0xFF0B5163) else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
             )
-            Spacer(Modifier.weight(1f))
             if (v != null && v.relabeled > 0) {
-                Text("이름 교정 ${v.relabeled}", fontSize = 10.sp, color = Color(0xFF0B5163))
                 Spacer(Modifier.width(6.dp))
+                Text("이름 교정 ${v.relabeled}", fontSize = 10.sp, maxLines = 1, color = Color(0xFF0B5163))
+                Spacer(Modifier.width(2.dp))
             }
             TextButton(
                 onClick = { state.clearVision() },
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
             ) { Text("끄기", fontSize = 10.sp) }
+        }
+    }
+}
+
+/**
+ * v2.0.2 — **4B 회로 해석** 카드.
+ *
+ * 2단계 판독(Qwen3.5-4B)이 한국어 해석(`summary`)을 줬을 때만 도면 바로 아래에 뜬다:
+ * "이 계통도가 무엇이고 흐름이 어떻게 되는지"를 두세 문장으로. 접을 수 있고,
+ * 세로 화면에서는 도면 자리를 먹지 않도록 높이를 제한해 안에서 굴린다.
+ */
+@Composable
+internal fun CircuitSummaryCard(state: AppState, maxHeight: Dp? = null) {
+    val v = state.vision ?: return
+    if (!v.hasSummary) return
+    var open by remember(v.summary) { mutableStateOf(true) }
+    Surface(
+        color = Color(0xFFF1F8FA),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 3.dp)
+            .border(1.dp, Color(0xFFBFE3EA), RoundedCornerShape(10.dp)),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp)) {
+            Row(
+                Modifier.fillMaxWidth().clickable { open = !open },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "4B 회로 해석",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFF0B5163),
+                )
+                Spacer(Modifier.width(7.dp))
+                Text(v.model, fontSize = 9.sp, color = Color(0xFF5C7A82))
+                Spacer(Modifier.weight(1f))
+                Text(
+                    if (open) "▴ 접기" else "▾ 펼치기",
+                    fontSize = 10.sp,
+                    color = Color(0xFF0B5163),
+                )
+            }
+            if (open) {
+                Spacer(Modifier.height(4.dp))
+                val scroll = rememberScrollState()
+                Text(
+                    v.summary,
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                    color = Color(0xFF1B2430),
+                    modifier = if (maxHeight != null) {
+                        Modifier.heightIn(max = maxHeight).verticalScroll(scroll)
+                    } else {
+                        Modifier
+                    },
+                )
+            }
         }
     }
 }
@@ -1417,6 +1486,7 @@ private fun LandscapeBody(
                         Text("+ 노드", fontSize = 10.sp)
                     }
                 }
+                CircuitSummaryCard(state)
                 VisionStrip(state)
                 if (state.view == 2) FlowControls(state, compact = true)
                 if (pendingConnect != null) {
