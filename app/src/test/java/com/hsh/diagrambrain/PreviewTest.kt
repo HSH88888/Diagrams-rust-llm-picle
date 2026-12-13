@@ -251,6 +251,53 @@ class PreviewTest {
         controller.pause().stop().destroy()
     }
 
+    /** v1.1.2 — 종이에서 따라간 선을 원본 위에 겹쳐 그리고, 한 선을 골라 방향을 뒤집은 화면 */
+    @Test
+    fun tracedLinesScreen() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val state = AppState(app)
+        state.init()
+        state.loadSample(0)
+        waitFor(state, 60000)
+        val a = state.analysis ?: error("샘플 분석 실패")
+        println("LINES sample0 count=${a.lines.size} match=${a.lineMatchPct} recall=${a.lineRecallPct} precision=${a.linePrecisionPct} passes=${a.tracePasses}")
+        assertTrue("따라간 선이 없습니다", a.lines.size >= 20)
+        assertTrue("선 일치가 너무 낮습니다: ${a.lineMatchPct}%", a.lineMatchPct >= 80f)
+        assertTrue("자가검증 차수가 없습니다", a.tracePasses >= 1)
+        assertTrue("따라간 선 레이어가 없습니다", state.traceLayer != null)
+        // 가장 긴 선을 골라 방향을 뒤집어 본다 — 화살표가 반대로 그려진다
+        val longest = a.lines.maxByOrNull { it.len }
+        if (longest != null) state.toggleLine(longest)
+        assertTrue("선을 골라도 방향 상태가 바뀌지 않았습니다", longest == null || state.reversedLines.contains(longest.id))
+        state.view = 2
+        state.phase = 0.35f
+        render("diagrams-v112-preview-lines.png") {
+            DiagramTheme { DiagramApp(state) }
+        }
+    }
+
+    /** v1.1.2 — 사용자의 전기 계통도 사진(앱 화면 캡처)에서도 선을 그대로 따라간다 */
+    @Test
+    fun elecPhotoScreen() {
+        val file = File("/workspace/attachments/2026-12-13/269-10aab8798d164a6d9e2b9bbaad714b3d.jpg")
+        org.junit.Assume.assumeTrue(file.exists())
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val state = AppState(app)
+        state.init()
+        val bmp = android.graphics.BitmapFactory.decodeFile(file.absolutePath)
+        state.loadBitmap(bmp)
+        waitFor(state, 120000)
+        val a = state.analysis ?: error("전기 계통도 분석 실패")
+        println("ELEC nodes=${a.nodes.size} edges=${a.edges.size} lines=${a.lines.size} match=${a.lineMatchPct} recall=${a.lineRecallPct} precision=${a.linePrecisionPct} passes=${a.tracePasses} scale=${a.scale} ms=${a.msTotal}")
+        assertTrue("따라간 선이 너무 적습니다: ${a.lines.size}", a.lines.size >= 200)
+        assertTrue("선 일치가 95% 아래입니다: ${a.lineMatchPct}%", a.lineMatchPct >= 90f)
+        state.view = 2
+        state.phase = 0.3f
+        render("diagrams-v112-elec-screen.png") {
+            DiagramTheme { DiagramApp(state) }
+        }
+    }
+
     private fun waitFor(state: AppState, timeoutMs: Long = 25000) {
         val end = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < end) {

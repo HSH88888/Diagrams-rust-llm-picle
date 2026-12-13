@@ -197,10 +197,14 @@ object Polyline {
 }
 
 /**
- * 분석 결과를 원본 위에 겹쳐 그린다 — 계통 색의 배관, 노드 상자, 그리고
- * 배관 폴리라인을 따라 흐르는 펄스(애니메이션).
+ * 분석 결과를 원본 위에 겹쳐 그린다 — 종이에서 따라간 선(v1.1.2), 계통 색의 배관,
+ * 노드 상자, 그리고 배관 폴리라인을 따라 흐르는 펄스(애니메이션).
  */
 object OverlayPainter {
+    /** 따라간 선을 입히는 색 — 종이의 검은 선 위에 앉아도 보이도록 청록 */
+    val traceColor: Int = Color.rgb(0, 150, 190)
+    val selectedLineColor: Int = Color.rgb(232, 92, 16)
+
     fun roleColor(role: String): Int = when (role) {
         "Source" -> Color.rgb(18, 130, 92)
         "Control" -> Color.rgb(196, 92, 24)
@@ -223,8 +227,20 @@ object OverlayPainter {
         animate: Boolean = false,
         phase: Float = 0f,
         dimOthers: Boolean = false,
+        traceLayer: Bitmap? = null,
+        selectedLine: DiagLine? = null,
+        lineReversed: Boolean = false,
     ) {
         val highlight = selected?.loop ?: -1
+        // ── 종이에서 따라간 선 (정적 레이어 — 한 번 그려 둔 비트맵) ──
+        if (traceLayer != null) {
+            val dst = RectF(0f, 0f, a.w.toFloat(), a.h.toFloat())
+            val lp = Paint(Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(traceLayer, null, dst, lp)
+        }
+        if (selectedLine != null) {
+            drawSelectedLine(canvas, selectedLine, lineReversed)
+        }
         val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
@@ -365,6 +381,52 @@ object OverlayPainter {
             }
         }
     }
+
+    /** 고른 선 하나 — 굵게 그리고 흐름 방향 화살표를 붙인다 (탭하면 반대로). */
+    fun drawSelectedLine(canvas: Canvas, l: DiagLine, reversed: Boolean) {
+        if (l.pts.size < 2) return
+        val path = Path()
+        path.moveTo(l.pts[0].first, l.pts[0].second)
+        for (i in 1 until l.pts.size) path.lineTo(l.pts[i].first, l.pts[i].second)
+        val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            strokeWidth = (l.width.coerceAtLeast(1f) + 3.2f)
+            color = Color.argb(80, 232, 92, 16)
+        }
+        canvas.drawPath(path, glow)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            strokeWidth = (l.width.coerceAtLeast(1f) + 0.8f)
+            color = selectedLineColor
+        }
+        if (l.fill) {
+            p.style = Paint.Style.FILL
+            p.color = Color.argb(120, 232, 92, 16)
+        }
+        canvas.drawPath(path, p)
+        // 방향 — 선의 3/4 지점에 화살표
+        val pts = if (reversed) l.pts.reversed() else l.pts
+        val (x, y, dx, dy) = arrowAnchor(pts)
+        drawArrow(canvas, x, y, dx, dy, 13f, selectedLineColor)
+    }
+
+    /** 폴리라인 길이의 3/4 지점 좌표와 진행 방향. */
+    private fun arrowAnchor(pts: List<Pair<Float, Float>>): Quad {
+        val total = Polyline.lengths(pts).let { it[it.size - 1] }
+        val at = Polyline.at(pts, Polyline.lengths(pts), 0.75f)
+        if (at == null || total <= 0.01f) {
+            val a = pts[0]
+            val b = pts[pts.size - 1]
+            return Quad(b.first, b.second, b.first - a.first, b.second - a.second)
+        }
+        return Quad(at.first, at.second, at.third.first, at.third.second)
+    }
+
+    data class Quad(val x: Float, val y: Float, val dx: Float, val dy: Float)
 
     fun drawArrow(canvas: Canvas, x: Float, y: Float, dx: Float, dy: Float, size: Float, color: Int) {
         val l = kotlin.math.sqrt(dx * dx + dy * dy)

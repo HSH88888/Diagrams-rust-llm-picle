@@ -33,8 +33,26 @@ fn cmd_analyze(png_path: &str, prefix: &str, learn: &str) -> Option<(usize, usiz
     std::fs::write(format!("{}.redraw.svg", prefix), a.redraw.svg.as_bytes()).ok();
     let json = eng::analysis_json(&a);
     std::fs::write(format!("{}.json", prefix), json.as_bytes()).ok();
+    // v1.1.2 — 선 추적 겹침 확인 그림
+    let lines_img = eng::lines::paint_lines(&img, &a.trace.lines, a.scale as f32);
+    std::fs::write(format!("{}.lines.png", prefix), eng::png::encode_png(&lines_img)).ok();
+    let drawn = eng::lines::redraw_drawn(&a.trace.lines, a.cut.w, a.cut.h);
+    let cov = eng::lines::coverage_image(&a.graph.line_mask, &drawn, a.cut.w, a.cut.h);
+    std::fs::write(format!("{}.coverage.png", prefix), eng::png::encode_png(&cov)).ok();
     println!(
-        "{}  nodes={} edges={} arrows={} texts={} ink={:.3} grid={}/{} conf={:.2} domain={} {}ms (c{} g{} b{} r{})",
+        "  lines={} match={:.1}% recall={:.1}% precision={:.1}% passes={} passRecall={:?} residual={} ink={} trace={}ms",
+        a.trace.lines.len(),
+        a.trace.match_pct,
+        a.trace.recall * 100.0,
+        a.trace.precision * 100.0,
+        a.trace.passes,
+        a.trace.pass_recall.iter().map(|v| (v * 1000.0).round() / 10.0).collect::<Vec<_>>(),
+        a.trace.residual_px,
+        a.trace.ink_px,
+        a.ms_trace
+    );
+    println!(
+        "{}  nodes={} edges={} arrows={} texts={} ink={:.3} grid={}/{} conf={:.2} domain={} {}ms (c{} g{} t{} b{} r{})",
         Path::new(png_path).file_name().and_then(|s| s.to_str()).unwrap_or("?"),
         a.graph.nodes.len(),
         a.graph.edges.len(),
@@ -48,6 +66,7 @@ fn cmd_analyze(png_path: &str, prefix: &str, learn: &str) -> Option<(usize, usiz
         total,
         a.ms_cutout,
         a.ms_graph,
+        a.ms_trace,
         a.ms_brain,
         a.ms_redraw
     );

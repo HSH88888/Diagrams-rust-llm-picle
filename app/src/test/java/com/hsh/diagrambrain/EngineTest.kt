@@ -66,6 +66,20 @@ class EngineTest {
     }
 
     @Test
+    fun tracedLinesAndSelfCheckMetricsAreParsed() {
+        val bmp = sampleBitmap(0)
+        val json = NativeBrain.analyze(rgba(bmp), bmp.width, bmp.height, "/tmp/dg-test-learn.txt", "")
+        val a = AnalysisParser.parse(json)!!
+        assertTrue("따라간 선이 없습니다", a.lines.size >= 20)
+        assertTrue("선이 폴리라인이 아닙니다", a.lines.all { it.pts.size >= 2 })
+        assertTrue("선 일치율이 없습니다", a.lineMatchPct > 50f)
+        assertTrue("재현율·정밀도가 없습니다", a.lineRecallPct > 50f && a.linePrecisionPct > 50f)
+        assertTrue("자가검증 차수가 없습니다", a.tracePasses in 1..4)
+        // 요약에도 선 일치가 드러나야 한다
+        assertTrue("요약에 선 일치가 없습니다: ${a.summary}", a.summary.any { it.contains("선 일치") })
+    }
+
+    @Test
     fun deletingANodeThroughEditsRemovesIt() {
         val bmp = sampleBitmap(0)
         val bytes = rgba(bmp)

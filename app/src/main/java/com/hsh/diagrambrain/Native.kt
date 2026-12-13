@@ -74,6 +74,19 @@ data class FlowPath(
     val pts: List<Pair<Float, Float>>,
 )
 
+/** v1.1.2 — 종이에서 그대로 따라간 선 하나. fill 이면 내부를 채우는 면(꽉 찬 기호). */
+data class DiagLine(
+    val id: Int,
+    val pts: List<Pair<Float, Float>>,
+    val width: Float = 1f,
+    val color: String = "1b2430",
+    val len: Float = 0f,
+    val pass: Int = 1,
+    val a: Int = -1,
+    val b: Int = -1,
+    val fill: Boolean = false,
+)
+
 data class Analysis(
     val w: Int,
     val h: Int,
@@ -96,6 +109,13 @@ data class Analysis(
     val display: String,
     val redrawFlow: List<FlowPath>,
     val msTotal: Long,
+    // ── v1.1.2: 선 먼저 따라가기 + 자가검증 ──
+    val lines: List<DiagLine> = emptyList(),
+    val lineMatchPct: Float = 0f,
+    val lineRecallPct: Float = 0f,
+    val linePrecisionPct: Float = 0f,
+    val tracePasses: Int = 0,
+    val lineInk: Int = 0,
 )
 
 object AnalysisParser {
@@ -176,6 +196,31 @@ object AnalysisParser {
         }
         val notes = o.optJSONArray("notes").toStringList()
         val summary = o.optJSONArray("summary").toStringList()
+        val lo = o.optJSONObject("lines") ?: JSONObject()
+        val traced = mutableListOf<DiagLine>()
+        val ta: JSONArray = o.optJSONArray("traced") ?: JSONArray()
+        for (i in 0 until ta.length()) {
+            val t = ta.getJSONObject(i)
+            val pa = t.optJSONArray("pts") ?: JSONArray()
+            val pts = ArrayList<Pair<Float, Float>>(pa.length())
+            for (k in 0 until pa.length()) {
+                val p = pa.getJSONArray(k)
+                pts.add(Pair(p.optDouble(0).toFloat(), p.optDouble(1).toFloat()))
+            }
+            traced.add(
+                DiagLine(
+                    id = t.optInt("id"),
+                    pts = pts,
+                    width = t.optDouble("w", 1.0).toFloat(),
+                    color = t.optString("color", "1b2430"),
+                    len = t.optDouble("len", 0.0).toFloat(),
+                    pass = t.optInt("pass", 1),
+                    a = t.optInt("a", -1),
+                    b = t.optInt("b", -1),
+                    fill = t.optInt("fill", 0) == 1,
+                )
+            )
+        }
         val cut = o.optJSONObject("cutout") ?: JSONObject()
         val rw = o.optJSONObject("redraw") ?: JSONObject()
         val ms = o.optJSONObject("ms") ?: JSONObject()
@@ -214,6 +259,12 @@ object AnalysisParser {
             display = rw.optString("display"),
             redrawFlow = flow,
             msTotal = total,
+            lines = traced,
+            lineMatchPct = lo.optDouble("matchPct", 0.0).toFloat(),
+            lineRecallPct = lo.optDouble("recallPct", 0.0).toFloat(),
+            linePrecisionPct = lo.optDouble("precisionPct", 0.0).toFloat(),
+            tracePasses = lo.optInt("passes", 0),
+            lineInk = lo.optInt("ink", 0),
         )
     }
 

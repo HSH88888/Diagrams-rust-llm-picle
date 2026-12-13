@@ -9,6 +9,7 @@ pub mod color;
 pub mod cutout;
 pub mod ffi;
 pub mod graph;
+pub mod lines;
 pub mod loops;
 pub mod nn;
 pub mod png;
@@ -30,11 +31,14 @@ pub struct Analysis {
     pub inf: Inference,
     pub loops: Loops,
     pub redraw: Redraw,
+    /// 선을 먼저 따라간 결과 + 자가검증(겹쳐 보기) 기록
+    pub trace: lines::LineTrace,
     pub learn_lines: usize,
     /// 입력 사진 대비 엔진이 읽은 배율 (좌표는 이 배율로 나눠 내보낸다)
     pub scale: usize,
     pub ms_cutout: u128,
     pub ms_graph: u128,
+    pub ms_trace: u128,
     pub ms_brain: u128,
     pub ms_redraw: u128,
 }
@@ -56,6 +60,11 @@ pub fn analyze_edited(img: &Image, learn_path: &str, edits: &str) -> Analysis {
     let mut g = graph::build(&cut, &big, scale);
     graph::apply_edits(&mut g, edits);
     let ms_graph = t1.elapsed().as_millis();
+
+    // ── 2b. 선 먼저 따라가기 + 스스로 겹쳐 보며 99% 까지 (v1.1.2) ──
+    let tt = std::time::Instant::now();
+    let trace = lines::trace(&cut, &big, &g);
+    let ms_trace = tt.elapsed().as_millis();
 
     // ── 3. Transformer 판단 (방향을 고친 뒤 한 번 더) ──
     let t2 = std::time::Instant::now();
@@ -83,7 +92,21 @@ pub fn analyze_edited(img: &Image, learn_path: &str, edits: &str) -> Analysis {
     let t3 = std::time::Instant::now();
     let rd = redraw::redraw(&g, &inf, &loops);
     let ms_redraw = t3.elapsed().as_millis();
-    Analysis { cut, graph: g, inf, loops, redraw: rd, learn_lines, scale, ms_cutout, ms_graph, ms_brain, ms_redraw }
+    Analysis {
+        cut,
+        graph: g,
+        inf,
+        loops,
+        redraw: rd,
+        trace,
+        learn_lines,
+        scale,
+        ms_cutout,
+        ms_graph,
+        ms_trace,
+        ms_brain,
+        ms_redraw,
+    }
 }
 
 /// 화살표가 없는 연결은 Transformer 의 방향 확률로 정렬한다.
@@ -193,6 +216,51 @@ pub fn analysis_json(a: &Analysis) -> String {
     ));
     o.push_str(&format!(",\"avgConf\":{:.3}", a.inf.avg_conf));
 
+    // ── 선 먼저 따라가기 · 자가검증 (95% → 99%) ──
+    o.push_str(&format!(
+        ",\"lines\":{{\"count\":{},\"matchPct\":{:.1},\"recallPct\":{:.1},\"precisionPct\":{:.1},\"passes\":{},\"ink\":{},\"drawn\":{},\"residual\":{},\"passRecall\":[",
+        a.trace.lines.len(),
+        a.trace.match_pct,
+        a.trace.recall * 100.0,
+        a.trace.precision * 100.0,
+        a.trace.passes,
+        a.trace.ink_px,
+        a.trace.drawn_px,
+        a.trace.residual_px
+    ));
+    for (k, r) in a.trace.pass_recall.iter().enumerate() {
+        if k > 0 {
+            o.push(',');
+        }
+        o.push_str(&format!("{:.1}", r * 100.0));
+    }
+    o.push_str("]}");
+    o.push_str(",\"traced\":[");
+    for (k, l) in a.trace.lines.iter().enumerate() {
+        if k > 0 {
+            o.push(',');
+        }
+        o.push_str(&format!(
+            "{{\"id\":{},\"w\":{:.1},\"color\":\"{}\",\"len\":{:.1},\"pass\":{},\"a\":{},\"b\":{},\"fill\":{},\"pts\":[",
+            k,
+            l.width,
+            hex(l.color),
+            l.len / s,
+            l.pass,
+            l.a,
+            l.b,
+            if l.fill { 1 } else { 0 }
+        ));
+        for (j, p) in l.pts.iter().enumerate() {
+            if j > 0 {
+                o.push(',');
+            }
+            o.push_str(&format!("[{:.1},{:.1}]", p.0 / s, p.1 / s));
+        }
+        o.push_str("]}");
+    }
+    o.push(']');
+
     // ── 계통(루프) ──
     o.push_str(",\"loops\":[");
     for (k, l) in a.loops.loops.iter().enumerate() {
@@ -290,6 +358,17 @@ pub fn analysis_json(a: &Analysis) -> String {
     }
     o.push(']');
     o.push_str(",\"summary\":[");
+    {
+        let line = format!(
+            "선 일치 {:.1}% ({}차 검증) — 선 {}개 · 재현율 {:.1}% · 정밀도 {:.1}%",
+            a.trace.match_pct,
+            a.trace.passes,
+            a.trace.lines.len(),
+            a.trace.recall * 100.0,
+            a.trace.precision * 100.0
+        );
+        o.push_str(&format!("\"{}\",", json_escape(&line)));
+    }
     for (k, n) in a.redraw.summary.iter().enumerate() {
         if k > 0 {
             o.push(',');
@@ -320,8 +399,8 @@ pub fn analysis_json(a: &Analysis) -> String {
     }
     o.push_str("]}");
     o.push_str(&format!(
-        ",\"ms\":{{\"cutout\":{},\"graph\":{},\"brain\":{},\"redraw\":{}}}",
-        a.ms_cutout, a.ms_graph, a.ms_brain, a.ms_redraw
+        ",\"ms\":{{\"cutout\":{},\"graph\":{},\"trace\":{},\"brain\":{},\"redraw\":{}}}",
+        a.ms_cutout, a.ms_graph, a.ms_trace, a.ms_brain, a.ms_redraw
     ));
     o.push('}');
     o

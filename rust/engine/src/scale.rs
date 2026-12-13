@@ -8,16 +8,20 @@
 use crate::png::Image;
 
 /// 입력 폭에 따라 확대 배수(1·2·3). 900px 미만은 키우고, 이미 큰 도면은 그대로.
+/// 다만 확대한 픽셀 수가 260만을 넘으면 한 단계 줄인다 — 큰 사진을 두 배로
+/// 키우면 획이 뭉개지고(선 추적 정확도 하락) 시간만 두 배로 든다.
 pub fn factor_for(w: usize, h: usize) -> usize {
-    let m = w.min(h);
-    let _ = m;
-    if w < 620 {
+    let mut f = if w < 620 {
         3
     } else if w < 900 {
         2
     } else {
         1
+    };
+    while f > 1 && (w * f) * (h * f) > 2_600_000 {
+        f -= 1;
     }
+    f
 }
 
 fn at(img: &Image, x: i32, y: i32) -> [f32; 4] {

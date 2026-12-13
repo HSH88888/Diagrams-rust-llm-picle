@@ -33,6 +33,11 @@ class AppState(private val context: Context) {
     var redrawBitmap by mutableStateOf<Bitmap?>(null)
     var selectedNode by mutableStateOf<DiagNode?>(null)
     var selectedEdge by mutableStateOf<DiagEdge?>(null)
+    /** v1.1.2 — 종이에서 따라간 선 하나를 골라 방향을 뒤집을 수 있다 */
+    var selectedLine by mutableStateOf<DiagLine?>(null)
+    var reversedLines by mutableStateOf<Set<Int>>(emptySet())
+    /** 따라간 선을 한 번만 그려 둔 비트맵 레이어 (수천 개라 매 프레임 다시 그리지 않는다) */
+    var traceLayer by mutableStateOf<Bitmap?>(null)
     var learnCount by mutableStateOf(0)
     var domainHint by mutableStateOf<Int?>(null)
     var lastAction by mutableStateOf("")
@@ -58,7 +63,7 @@ class AppState(private val context: Context) {
     /* ── 입력 ─────────────────────────────────────────────────────── */
 
     fun loadBitmap(bmp: Bitmap) {
-        val maxSide = 1600
+        val maxSide = 2048
         val scale = min(1f, maxSide.toFloat() / maxOf(bmp.width, bmp.height))
         val scaled = if (scale < 1f) Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true) else bmp
         val argb = scaled.copy(Bitmap.Config.ARGB_8888, false)
@@ -71,6 +76,8 @@ class AppState(private val context: Context) {
         edits.clear()
         selectedNode = null
         selectedEdge = null
+        selectedLine = null
+        reversedLines = emptySet()
         reanalyze()
     }
 
@@ -121,19 +128,72 @@ class AppState(private val context: Context) {
             val redraw = parsed?.let {
                 DisplayRenderer().toBitmap(it.display, it.redrawW, it.redrawH, redrawScale)
             }
+            val traceImg = parsed?.let { renderTraceLayer(it, srcW, srcH) }
             val ms = System.currentTimeMillis() - t0
             post {
                 analysis = parsed
                 cutout = cutBmp
                 redrawBitmap = redraw
+                traceLayer = traceImg
                 busy = false
                 status = if (parsed == null) {
                     "분석하지 못했습니다"
                 } else {
-                    "${parsed.domainKo} · 노드 ${parsed.nodes.size}개 · 연결 ${parsed.edges.size}개 · 계통 ${parsed.loops.size}개 · ${ms}ms"
+                    "${parsed.domainKo} · 노드 ${parsed.nodes.size}개 · 연결 ${parsed.edges.size}개 · 계통 ${parsed.loops.size}개 · " +
+                        "선 일치 ${oneDecimal(parsed.lineMatchPct)}% (${parsed.tracePasses}차 검증) · ${ms}ms"
                 }
             }
         }.start()
+    }
+
+    private fun oneDecimal(v: Float): String = String.format(java.util.Locale.US, "%.1f", v)
+
+    /**
+     * 따라간 선 전체를 원본 해상도 비트맵에 한 번 그려 둔다.
+     * 선이 2천 개라도 그리는 것은 한 번뿐이고, 화면에서는 비트맵 하나만 그린다.
+     */
+    private fun renderTraceLayer(a: Analysis, w: Int, h: Int): Bitmap? {
+        if (a.lines.isEmpty() || w <= 0 || h <= 0) return null
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        for (l in a.lines) {
+            if (l.pts.size < 2) continue
+            val path = android.graphics.Path()
+            path.moveTo(l.pts[0].first, l.pts[0].second)
+            for (i in 1 until l.pts.size) path.lineTo(l.pts[i].first, l.pts[i].second)
+            if (l.fill) {
+                path.close()
+                fill.color = Color.argb(96, 0, 150, 190)
+                c.drawPath(path, fill)
+            } else {
+                stroke.strokeWidth = (l.width - 0.2f).coerceAtLeast(1.0f)
+                stroke.color = Color.argb(160, 0, 150, 190)
+                c.drawPath(path, stroke)
+            }
+        }
+        return bmp
+    }
+
+    /** 따라간 선을 탭하면 흐름 방향을 뒤집는다 (선을 똑같이 그리는 것이 목적). */
+    fun toggleLine(l: DiagLine) {
+        selectedLine = l
+        selectedNode = null
+        selectedEdge = null
+        val nowReversed = !reversedLines.contains(l.id)
+        reversedLines = if (nowReversed) reversedLines + l.id else reversedLines - l.id
+        val ends = buildString {
+            if (l.a >= 0) append("부품 ${l.a + 1}번에서 ")
+            if (l.b >= 0) append("부품 ${l.b + 1}번으로")
+            if (isEmpty()) append("자유 선")
+        }
+        status = "선 ${l.id + 1} · ${l.len.toInt()}px · ${ends} · " +
+            if (nowReversed) "방향 반전 (◀)" else "원래 방향 (▶)"
     }
 
     private fun post(block: () -> Unit) {

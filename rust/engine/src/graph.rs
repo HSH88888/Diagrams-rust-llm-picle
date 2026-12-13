@@ -131,6 +131,9 @@ pub struct Graph {
     pub edges: Vec<Edge>,
     pub texts: Vec<TextRegion>,
     pub stats: GraphStats,
+    /// 글자(부품 이름·설명)를 뺀 선 잉크. 부품 상자는 지우지 않는다 —
+    /// 선을 먼저 그리는 추적기(v1.1.2)가 종이의 모든 획을 그대로 따라간다.
+    pub line_mask: Vec<u8>,
 }
 
 struct Comp {
@@ -1206,7 +1209,7 @@ pub fn build(cut: &Cutout, img: &crate::png::Image, scale: usize) -> Graph {
     let (labels, comps) = ccl(mask, w, h);
     stats.components = comps.len().saturating_sub(1);
 
-    let (mut texts, text_mask, _is_glyph) = find_text(mask, w, h, &comps, &labels);
+    let (mut texts, text_mask, is_glyph) = find_text(mask, w, h, &comps, &labels);
     stats.text_regions = texts.len();
 
     let boxes = detect_boxes(mask, w, h, &text_mask);
@@ -1510,21 +1513,26 @@ pub fn build(cut: &Cutout, img: &crate::png::Image, scale: usize) -> Graph {
         }
     }
 
-    // ── wires: skeleton walk from each node port ──────────────────────
-    let mut wire = vec![0u8; w * h];
-    for i in 0..w * h {
-        wire[i] = mask[i];
-    }
-    for n in nodes.iter() {
-        for y in n.y.saturating_sub(1)..(n.y + n.h + 2).min(h) {
-            for x in n.x.saturating_sub(1)..(n.x + n.w + 2).min(w) {
-                wire[y * w + x] = 0;
+    // ── line ink: every stroke of the sheet except free-standing print ──
+    // (v1.1.2) 부품 상자를 지우지 않은 채로 남긴다. 선 추적기는 상자·기호·모선
+    // 까지 종이에 있는 모든 획을 그대로 따라간다.
+    let mut line_mask = vec![0u8; w * h];
+    line_mask.copy_from_slice(mask);
+    {
+        // 글자 한 글자로 판정된 덩어리는 선이 아니다 (선 위에 찍힌 이름표 포함 —
+        // 선 추적기는 획만 따라가고 글자는 그리지 않는다. 갭은 2~5px 잇기로 메운다)
+        for (i, c) in comps.iter().enumerate().skip(1) {
+            if i >= is_glyph.len() || !is_glyph[i] {
+                continue;
+            }
+            for y in c.miny..=c.maxy {
+                for x in c.minx..=c.maxx {
+                    if labels[y * w + x] as usize == i {
+                        line_mask[y * w + x] = 0;
+                    }
+                }
             }
         }
-    }
-    // Keep labels printed over a line (they are part of that line's ink);
-    // remove free-standing labels so their letters do not become wires.
-    {
         let (tl, tc) = ccl(&text_mask, w, h);
         for (i, c) in tc.iter().enumerate().skip(1) {
             let mut on_line = false;
@@ -1540,10 +1548,20 @@ pub fn build(cut: &Cutout, img: &crate::png::Image, scale: usize) -> Graph {
                 for y in c.miny..=c.maxy {
                     for x in c.minx..=c.maxx {
                         if tl[y * w + x] as usize == i {
-                            wire[y * w + x] = 0;
+                            line_mask[y * w + x] = 0;
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // ── wires: skeleton walk from each node port ──────────────────────
+    let mut wire = line_mask.clone();
+    for n in nodes.iter() {
+        for y in n.y.saturating_sub(1)..(n.y + n.h + 2).min(h) {
+            for x in n.x.saturating_sub(1)..(n.x + n.w + 2).min(w) {
+                wire[y * w + x] = 0;
             }
         }
     }
@@ -1555,7 +1573,7 @@ pub fn build(cut: &Cutout, img: &crate::png::Image, scale: usize) -> Graph {
     }
     stats.wires = wires_n;
     stats.arrow_ends = edges.iter().filter(|e| e.arrow).count();
-    Graph { w, h, scale, hint: None, nodes, edges, texts, stats }
+    Graph { w, h, scale, hint: None, nodes, edges, texts, stats, line_mask }
 }
 
 /* ── skeleton walking: straight through crossings, stop at a node ─────── */

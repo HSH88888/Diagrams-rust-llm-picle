@@ -489,8 +489,8 @@ private fun DiagramCanvas(state: AppState, onSelect: (DiagNode?, DiagEdge?) -> U
         modifier = Modifier.fillMaxSize(),
         checker = state.view == 1,
         onTapImage = { p, s ->
-            val (node, edge) = hitTest(state, p.x, p.y, 22f / s.coerceAtLeast(0.01f))
-            onSelect(node, edge)
+            val hit = hitTest(state, p.x, p.y, 22f / s.coerceAtLeast(0.01f))
+            if (hit.line != null) state.toggleLine(hit.line) else onSelect(hit.node, hit.edge)
         },
         overlay = { c ->
             val a = state.analysis
@@ -506,6 +506,9 @@ private fun DiagramCanvas(state: AppState, onSelect: (DiagNode?, DiagEdge?) -> U
                     animate = state.playing,
                     phase = state.phase,
                     dimOthers = state.loopFocus != null || sel != null,
+                    traceLayer = state.traceLayer,
+                    selectedLine = state.selectedLine,
+                    lineReversed = state.selectedLine?.let { state.reversedLines.contains(it.id) } ?: false,
                 )
             }
         },
@@ -526,11 +529,13 @@ private fun DiagramCanvas(state: AppState, onSelect: (DiagNode?, DiagEdge?) -> U
     )
 }
 
-/** 도면 좌표에서 노드·연결을 찾는다. tol 은 화면 픽셀을 도면 좌표로 되돌린 값. */
-private fun hitTest(state: AppState, ix: Float, iy: Float, tol: Float = 22f): Pair<DiagNode?, DiagEdge?> {
-    val a = state.analysis ?: return null to null
+/** 도면 좌표에서 노드·연결·따라간 선을 찾는다. tol 은 화면 픽셀을 도면 좌표로 되돌린 값. */
+private data class DiagHit(val node: DiagNode?, val edge: DiagEdge?, val line: DiagLine?)
+
+private fun hitTest(state: AppState, ix: Float, iy: Float, tol: Float = 22f): DiagHit {
+    val a = state.analysis ?: return DiagHit(null, null, null)
     val node = a.nodes.lastOrNull { ix >= it.x && ix <= it.x + it.w && iy >= it.y && iy <= it.y + it.h }
-    if (node != null) return node to null
+    if (node != null) return DiagHit(node, null, null)
     var best: DiagEdge? = null
     var bestD = tol
     for (e in a.edges) {
@@ -542,7 +547,20 @@ private fun hitTest(state: AppState, ix: Float, iy: Float, tol: Float = 22f): Pa
             }
         }
     }
-    return null to best
+    // 따라간 선은 손가락에 더 가깝게 맞춘다 (선이 촘촘해서)
+    var bestLine: DiagLine? = null
+    var bestLD = (tol * 0.6f).coerceAtLeast(5f)
+    for (l in a.lines) {
+        for (i in 1 until l.pts.size) {
+            val d = distToSeg(ix, iy, l.pts[i - 1].first, l.pts[i - 1].second, l.pts[i].first, l.pts[i].second)
+            if (d < bestLD) {
+                bestLD = d
+                bestLine = l
+            }
+        }
+    }
+    if (best == null && bestLine != null) return DiagHit(null, null, bestLine)
+    return DiagHit(null, best, null)
 }
 
 /**
@@ -750,6 +768,12 @@ private fun FullscreenViewer(state: AppState, target: FullscreenTarget, onClose:
                 checker = target == FullscreenTarget.ANALYZE && state.view == 1,
                 background = Color(0xFF0B1220),
                 zoomBarAlign = Alignment.TopStart,
+                onTapImage = { p, s ->
+                    if (target == FullscreenTarget.ANALYZE && state.view == 2) {
+                        val hit = hitTest(state, p.x, p.y, 22f / s.coerceAtLeast(0.01f))
+                        hit.line?.let { state.toggleLine(it) }
+                    }
+                },
                 overlay = { c ->
                     if (target == FullscreenTarget.ANALYZE) {
                         val a = state.analysis
@@ -762,6 +786,9 @@ private fun FullscreenViewer(state: AppState, target: FullscreenTarget, onClose:
                                 animate = state.playing,
                                 phase = state.phase,
                                 dimOthers = state.loopFocus != null,
+                                traceLayer = state.traceLayer,
+                                selectedLine = state.selectedLine,
+                                lineReversed = state.selectedLine?.let { state.reversedLines.contains(it.id) } ?: false,
                             )
                         }
                     } else {
@@ -883,6 +910,9 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawChecker() {
     }
 }
 
+/** 소수 한 자리 (로케일과 무관하게 점을 쓴다 — 엔진 숫자와 같은 표기) */
+private fun oneDecimal(v: Float): String = String.format(java.util.Locale.US, "%.1f", v)
+
 @Composable
 private fun SummaryStrip(a: Analysis) {
     Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
@@ -897,6 +927,26 @@ private fun SummaryStrip(a: Analysis) {
                 )
                 Spacer(Modifier.weight(1f))
                 Text("${a.msTotal}ms", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            // v1.1.2 — 원본 위에 선을 그대로 댔을 때의 일치율 (자가검증 차수와 함께)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = RoundedCornerShape(7.dp),
+                    color = if (a.lineMatchPct >= 95f) Color(0xFFE3F6EC) else Color(0xFFFDECEC),
+                ) {
+                    Text(
+                        "선 일치 ${oneDecimal(a.lineMatchPct)}% (${a.tracePasses}차 검증)",
+                        Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                        fontSize = 12.sp,
+                        color = if (a.lineMatchPct >= 95f) Color(0xFF146C43) else Color(0xFFB42318),
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "선 ${a.lines.size}개 · 재현 ${a.lineRecallPct.roundToInt()}% · 정밀 ${a.linePrecisionPct.roundToInt()}%",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             Text(
                 a.notes.joinToString(" · "),
