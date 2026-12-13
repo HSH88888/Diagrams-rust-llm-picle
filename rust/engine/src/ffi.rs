@@ -6,7 +6,7 @@ use std::os::raw::c_char;
 
 #[no_mangle]
 pub extern "C" fn dg_version() -> i32 {
-    10000
+    10100
 }
 
 unsafe fn cstr<'a>(p: *const c_char) -> &'a str {

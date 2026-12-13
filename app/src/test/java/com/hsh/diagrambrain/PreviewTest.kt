@@ -112,7 +112,8 @@ class PreviewTest {
         state.loadSample(0)
         waitFor(state)
         state.view = 2
-        render("diagrams-preview-analyze.png") {
+        state.phase = 0.35f
+        render("diagrams-v110-preview-analyze.png") {
             DiagramTheme { DiagramApp(state) }
         }
     }
@@ -122,10 +123,57 @@ class PreviewTest {
         val app = org.robolectric.RuntimeEnvironment.getApplication()
         val state = AppState(app)
         state.init()
-        state.loadSample(2)
+        state.loadSample(3)
         waitFor(state)
         state.tab = 1
-        render("diagrams-preview-redraw.png") {
+        state.phase = 0.5f
+        render("diagrams-v110-preview-redraw.png") {
+            DiagramTheme { DiagramApp(state) }
+        }
+    }
+
+    /** 실제 사용자 사진(공조설비전체 흐름도)을 앱 화면으로 그려 남긴다. */
+    @Test
+    fun hvacPhotoScreen() {
+        val file = File("/workspace/attachments/2026-12-13/255-6ad696aaef65492fb40b275d92805ac4.jpg")
+        org.junit.Assume.assumeTrue(file.exists())
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val state = AppState(app)
+        state.init()
+        val bmp = android.graphics.BitmapFactory.decodeFile(file.absolutePath)
+        state.loadBitmap(bmp)
+        waitFor(state, 60000)
+        val a = state.analysis ?: error("공조설비전체 흐름도 분석 실패")
+        println("HVAC nodes=${a.nodes.size} edges=${a.edges.size} loops=${a.loops.size} scale=${a.scale} model=${a.modelLoaded} params=${a.modelParams} ms=${a.msTotal}")
+        assertTrue("공조설비 노드가 너무 적습니다: ${a.nodes.size}", a.nodes.size >= 8)
+        assertTrue("배관 연결이 너무 적습니다: ${a.edges.size}", a.edges.size >= 4)
+        assertTrue("흐름 폴리라인이 없습니다", a.edges.any { it.pts.size >= 2 })
+        state.view = 2
+        state.phase = 0.42f
+        render("diagrams-v110-hvac-test.png") {
+            DiagramTheme { DiagramApp(state) }
+        }
+    }
+
+    /** 실제 사용자 사진(회처리설비 계통도)을 앱 화면으로 그려 남긴다. */
+    @Test
+    fun ashPhotoScreen() {
+        val file = File("/workspace/attachments/2026-12-13/256-de31ee36bf0a4d1593e085b6deb61cb0.jpg")
+        org.junit.Assume.assumeTrue(file.exists())
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val state = AppState(app)
+        state.init()
+        val bmp = android.graphics.BitmapFactory.decodeFile(file.absolutePath)
+        state.loadBitmap(bmp)
+        waitFor(state, 90000)
+        val a = state.analysis ?: error("회처리설비 계통도 분석 실패")
+        val media = a.edges.map { it.mediumKo }.distinct()
+        println("ASH nodes=${a.nodes.size} edges=${a.edges.size} loops=${a.loops.size} media=$media scale=${a.scale} ms=${a.msTotal}")
+        assertTrue("회처리 노드가 너무 적습니다: ${a.nodes.size}", a.nodes.size >= 15)
+        assertTrue("배관 연결이 너무 적습니다: ${a.edges.size}", a.edges.size >= 8)
+        state.view = 2
+        state.phase = 0.3f
+        render("diagrams-v110-ash-test.png") {
             DiagramTheme { DiagramApp(state) }
         }
     }

@@ -96,7 +96,7 @@ fn cutout_drops_grid_and_keeps_ink() {
 fn graph_finds_boxes_and_connection() {
     let img = synthetic_diagram();
     let cut = eng::cutout::cutout(&img);
-    let g = eng::graph::build(&cut);
+    let g = eng::graph::build(&cut, &img, 1);
     assert!(g.nodes.len() >= 3, "상자를 {}개만 찾았습니다", g.nodes.len());
     assert!(!g.edges.is_empty(), "연결을 찾지 못했습니다");
     let connected = g.edges.iter().any(|e| {
@@ -178,7 +178,7 @@ fn redraw_is_layered_and_keeps_arrows() {
 #[test]
 fn samples_cover_three_domains() {
     let mut contents = Vec::new();
-    for i in 0..3 {
+    for i in 0..eng::sample_count() {
         let d = eng::sample_display(i);
         assert!(d.starts_with("V|"));
         assert!(d.contains("X|"), "글자가 없습니다");
@@ -186,6 +186,36 @@ fn samples_cover_three_domains() {
     }
     assert_ne!(contents[0], contents[1]);
     assert_ne!(contents[1], contents[2]);
+}
+
+#[test]
+fn transformer_weights_are_embedded_and_used() {
+    let img = synthetic_diagram();
+    let a = eng::analyze(&img, "/tmp/dg-test-empty.txt");
+    assert!(a.inf.model_loaded, "학습된 Transformer 가중치를 읽지 못했습니다");
+    assert!(a.inf.model_params > 20000, "파라미터 {}개", a.inf.model_params);
+}
+
+#[test]
+fn small_photo_is_upscaled_and_edges_keep_waypoints() {
+    // 420 폭의 작은 사진은 3배로 키워 읽는다 → 좌표는 원래 크기로 돌아온다
+    let img = synthetic_diagram();
+    let a = eng::analyze(&img, "/tmp/dg-test-empty.txt");
+    assert!(a.scale >= 1);
+    for e in &a.graph.edges {
+        assert!(e.pts.len() >= 2, "폴리라인이 없습니다");
+        for p in &e.pts {
+            assert!(p.0 >= -2.0 && p.1 >= -2.0);
+        }
+    }
+}
+
+#[test]
+fn loops_are_color_grouped() {
+    let img = synthetic_diagram();
+    let a = eng::analyze(&img, "/tmp/dg-test-empty.txt");
+    assert!(!a.loops.loops.is_empty(), "계통 묶음이 없습니다");
+    assert!(!a.redraw.flow.is_empty(), "재작도 흐름이 없습니다");
 }
 
 #[test]

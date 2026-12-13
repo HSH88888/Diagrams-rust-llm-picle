@@ -165,7 +165,41 @@ class DisplayRenderer {
     }
 }
 
-/** 분석 결과를 원본 위에 겹쳐 그린다(노드 상자·라벨·흐름 화살표). */
+/** 폴리라인 위의 점과 길이 — 흐르는 펄스의 위치를 잇는다. */
+object Polyline {
+    fun lengths(pts: List<Pair<Float, Float>>): FloatArray {
+        val out = FloatArray(pts.size)
+        for (i in 1 until pts.size) {
+            val dx = pts[i].first - pts[i - 1].first
+            val dy = pts[i].second - pts[i - 1].second
+            out[i] = out[i - 1] + kotlin.math.hypot(dx, dy)
+        }
+        return out
+    }
+
+    /** t(0..1) 위치의 점과 그 지점의 진행 방향. */
+    fun at(pts: List<Pair<Float, Float>>, lens: FloatArray, t: Float): Triple<Float, Float, Pair<Float, Float>>? {
+        if (pts.size < 2) return null
+        val total = lens[lens.size - 1]
+        if (total <= 0.01f) return null
+        val target = ((t % 1f) + 1f) % 1f * total
+        var i = 1
+        while (i < lens.size && lens[i] < target) i++
+        if (i >= pts.size) i = pts.size - 1
+        val seg = (lens[i] - lens[i - 1]).coerceAtLeast(0.001f)
+        val f = ((target - lens[i - 1]) / seg).coerceIn(0f, 1f)
+        val x = pts[i - 1].first + (pts[i].first - pts[i - 1].first) * f
+        val y = pts[i - 1].second + (pts[i].second - pts[i - 1].second) * f
+        val dx = (pts[i].first - pts[i - 1].first) / seg
+        val dy = (pts[i].second - pts[i - 1].second) / seg
+        return Triple(x, y, Pair(dx, dy))
+    }
+}
+
+/**
+ * 분석 결과를 원본 위에 겹쳐 그린다 — 계통 색의 배관, 노드 상자, 그리고
+ * 배관 폴리라인을 따라 흐르는 펄스(애니메이션).
+ */
 object OverlayPainter {
     fun roleColor(role: String): Int = when (role) {
         "Source" -> Color.rgb(18, 130, 92)
@@ -175,40 +209,68 @@ object OverlayPainter {
         else -> Color.rgb(86, 94, 110)
     }
 
-    fun draw(canvas: Canvas, a: Analysis, showNodes: Boolean = true, showEdges: Boolean = true, selected: DiagNode? = null) {
+    fun loopColor(a: Analysis, id: Int): Int {
+        val l = a.loops.firstOrNull { it.id == id }
+        return if (l != null) parseColor(l.color, Color.rgb(90, 110, 150)) else Color.rgb(90, 110, 150)
+    }
+
+    fun draw(
+        canvas: Canvas,
+        a: Analysis,
+        showNodes: Boolean = true,
+        showEdges: Boolean = true,
+        selected: DiagNode? = null,
+        animate: Boolean = false,
+        phase: Float = 0f,
+        dimOthers: Boolean = false,
+    ) {
+        val highlight = selected?.loop ?: -1
         val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 2.5f
             strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
         }
+        // ── 배관(계통 색) ──
         if (showEdges) {
             for (e in a.edges) {
                 if (e.pts.size < 2) continue
-                edgePaint.color = if (e.arrow) Color.argb(220, 210, 64, 56) else Color.argb(190, 90, 110, 150)
+                val on = highlight < 0 || e.loop == highlight
+                val c = parseColor(e.color, loopColor(a, e.loop))
+                val alpha = if (on) 225 else 40
+                edgePaint.color = Color.argb(alpha, Color.red(c), Color.green(c), Color.blue(c))
+                edgePaint.strokeWidth = if (e.loop == highlight && highlight >= 0) 4.2f else 2.6f
                 val path = Path()
                 path.moveTo(e.pts[0].first, e.pts[0].second)
                 for (i in 1 until e.pts.size) path.lineTo(e.pts[i].first, e.pts[i].second)
                 canvas.drawPath(path, edgePaint)
-                val (x, y) = e.pts.last()
-                val (px, py) = e.pts[e.pts.size - 2]
-                drawArrow(canvas, x, y, x - px, y - py, 9f, edgePaint.color)
+                if (e.arrow) {
+                    val (x, y) = e.pts.last()
+                    val (px, py) = e.pts[e.pts.size - 2]
+                    drawArrow(canvas, x, y, x - px, y - py, 9f, Color.argb(alpha, Color.red(c), Color.green(c), Color.blue(c)))
+                }
             }
+        }
+        // ── 흐르는 펄스 ──
+        if (showEdges && animate) {
+            drawPulses(canvas, a, phase, highlight)
         }
         if (!showNodes) return
         val fill = Paint(Paint.ANTI_ALIAS_FLAG)
         val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.typeface(true) }
-        val sp = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.typeface(false) }
         for (n in a.nodes) {
             val c = roleColor(n.role)
+            val on = highlight < 0 || n.loop == highlight
             val r = RectF(n.x.toFloat(), n.y.toFloat(), n.x + n.w.toFloat(), n.y + n.h.toFloat())
-            fill.color = Color.argb(48, Color.red(c), Color.green(c), Color.blue(c))
+            val aFill = if (on) 52 else 16
+            fill.color = Color.argb(aFill, Color.red(c), Color.green(c), Color.blue(c))
             canvas.drawRoundRect(r, 6f, 6f, fill)
-            stroke.color = c
+            stroke.color = if (on) c else Color.argb(90, Color.red(c), Color.green(c), Color.blue(c))
             stroke.strokeWidth = if (selected?.id == n.id) 5f else 2.2f
             canvas.drawRoundRect(r, 6f, 6f, stroke)
+            if (dimOthers && !on) continue
             val label = n.label
-            val size = (n.h * 0.34f).coerceIn(12f, 26f)
+            val size = (n.h * 0.32f).coerceIn(10f, 20f)
             tp.textSize = size
             tp.color = Color.rgb(20, 26, 38)
             tp.textAlign = Paint.Align.LEFT
@@ -216,14 +278,91 @@ object OverlayPainter {
             val labelY = if (n.y > size + 10f) n.y - 6f else n.y + size + 4f
             val pillLeft = n.x
             val pillTop = labelY - size
-            val pill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(232, 255, 255, 255) }
-            canvas.drawRoundRect(
-                RectF(pillLeft - 4f, pillTop - 3f, pillLeft + tw + 10f, labelY + 5f),
-                3f, 3f, pill
-            )
+            val pill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(236, 255, 255, 255) }
+            canvas.drawRoundRect(RectF(pillLeft - 4f, pillTop - 3f, pillLeft + tw + 10f, labelY + 5f), 3f, 3f, pill)
+            // 계통 색 점
+            val lc = loopColor(a, n.loop)
+            val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = lc }
+            canvas.drawCircle(pillLeft - 1f, labelY - size * 0.35f, size * 0.16f, dot)
             canvas.drawText(label, pillLeft + 2f, labelY, tp)
-            // a photo already prints its own part names inside the box: our
-            // inference sits above it, never on top of it
+        }
+    }
+
+    /** 배관을 따라 흐르는 빛의 펄스 — 60fps 로 phase 가 흐른다. */
+    fun drawPulses(canvas: Canvas, a: Analysis, phase: Float, highlight: Int) {
+        val glow = Paint(Paint.ANTI_ALIAS_FLAG)
+        val core = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+        // 도면 크기에 맞춘 펄스 반지름 (작은 사진에서 과하게 커지지 않게)
+        val r = (a.w / 240f).coerceIn(2.2f, 6.5f)
+        var k = 0
+        for (e in a.edges) {
+            if (e.pts.size < 2) {
+                k++
+                continue
+            }
+            val on = highlight < 0 || e.loop == highlight
+            if (!on) {
+                k++
+                continue
+            }
+            val c = parseColor(e.color, loopColor(a, e.loop))
+            val lens = Polyline.lengths(e.pts)
+            val total = lens[lens.size - 1]
+            val spacing = (190f / total.coerceAtLeast(1f)).coerceIn(0.14f, 0.6f)
+            val nPulses = (1f / spacing).roundToInt().coerceIn(1, 6)
+            for (p in 0 until nPulses) {
+                val t = phase + p * spacing + (k % 5) * 0.07f
+                val at = Polyline.at(e.pts, lens, t) ?: continue
+                val (x, y, dir) = at
+                glow.color = Color.argb(46, Color.red(c), Color.green(c), Color.blue(c))
+                canvas.drawCircle(x, y, r * 1.9f, glow)
+                glow.color = Color.argb(215, Color.red(c), Color.green(c), Color.blue(c))
+                canvas.drawCircle(x, y, r, glow)
+                canvas.drawCircle(x, y, r * 0.42f, core)
+                // 꼬리
+                val tail = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = (r * 0.5f).coerceAtLeast(1.4f)
+                    strokeCap = Paint.Cap.ROUND
+                    color = Color.argb(150, Color.red(c), Color.green(c), Color.blue(c))
+                }
+                val tl = r * 2.6f
+                canvas.drawLine(x - dir.first * tl, y - dir.second * tl, x, y, tail)
+            }
+            k++
+        }
+    }
+
+    /** 재작도 캔버스 위의 흐름 펄스 (display 좌표 → 비트맵 배율). */
+    fun drawFlow(canvas: Canvas, flow: List<FlowPath>, phase: Float, scale: Float, highlight: Int) {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        for (f in flow) {
+            if (f.pts.size < 2) continue
+            val on = highlight < 0 || f.loop == highlight
+            if (!on) continue
+            val c = parseColor(f.color, Color.rgb(90, 110, 150))
+            val pts = f.pts.map { Pair(it.first * scale, it.second * scale) }
+            val lens = Polyline.lengths(pts)
+            val total = lens[lens.size - 1]
+            val spacing = (120f / total.coerceAtLeast(1f)).coerceIn(0.1f, 0.6f)
+            val n = (1f / spacing).roundToInt().coerceIn(1, 5)
+            for (p in 0 until n) {
+                val at = Polyline.at(pts, lens, phase + p * spacing + (f.loop % 4) * 0.11f) ?: continue
+                val (x, y, dir) = at
+                paint.color = Color.argb(60, Color.red(c), Color.green(c), Color.blue(c))
+                canvas.drawCircle(x, y, 11f, paint)
+                paint.color = Color.argb(210, Color.red(c), Color.green(c), Color.blue(c))
+                canvas.drawCircle(x, y, 4.6f, paint)
+                paint.color = Color.WHITE
+                canvas.drawCircle(x, y, 1.9f, paint)
+                val tail = Paint(paint).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = 2.4f
+                    strokeCap = Paint.Cap.ROUND
+                    color = Color.argb(150, Color.red(c), Color.green(c), Color.blue(c))
+                }
+                canvas.drawLine(x - dir.first * 11f, y - dir.second * 11f, x, y, tail)
+            }
         }
     }
 

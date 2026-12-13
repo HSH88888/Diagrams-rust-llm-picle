@@ -1,6 +1,6 @@
 [package]
 name = "diagram-brain-cli"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 
 [[bin]]
@@ -9,3 +9,7 @@ path = "src/main.rs"
 
 [dependencies]
 diagrams-engine = { path = "../engine" }
+
+[[bin]]
+name = "dg_train"
+path = "src/bin/dg_train.rs"

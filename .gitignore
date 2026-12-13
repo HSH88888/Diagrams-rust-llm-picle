@@ -13,3 +13,6 @@
 *.keystore
 # 시험용 임시
 /build/robolectric/
+
+# 벤치마크 출력
+/bench/out*/

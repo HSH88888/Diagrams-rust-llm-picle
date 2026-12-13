@@ -5,7 +5,9 @@
 //! Android Canvas / SVG <text> 가 그 좌표에 그린다 — 어디서나 또렷하다.
 
 use crate::brain::{Inference, CATS};
+use crate::color::MEDIUMS;
 use crate::graph::{Graph, ShapeKind};
+use crate::loops::{self, Loops};
 use crate::raster::{Canvas, Rgb};
 
 #[derive(Clone, Debug)]
@@ -31,6 +33,8 @@ pub struct Redraw {
     pub png: Vec<u8>,
     pub summary: Vec<String>,
     pub layout: Vec<LayoutNode>,
+    /// 애니메이션용: (계통 id, 색, 재작도 좌표 폴리라인)
+    pub flow: Vec<(usize, [u8; 3], Vec<(f32, f32)>)>,
 }
 
 fn role_color(role: &str) -> Rgb {
@@ -52,7 +56,7 @@ fn text_w(s: &str, size: f32) -> f32 {
     w
 }
 
-pub fn redraw(g: &Graph, inf: &Inference) -> Redraw {
+pub fn redraw(g: &Graph, inf: &Inference, loops: &Loops) -> Redraw {
     let n = g.nodes.len();
     // ── 1. ranks (stage) and order within rank (barycentre) ───────────
     let mut ranks: Vec<usize> = (0..n).map(|i| inf.nodes.get(i).map(|x| x.stage).unwrap_or(0)).collect();
@@ -190,34 +194,53 @@ pub fn redraw(g: &Graph, inf: &Inference) -> Redraw {
     dl.bg(Rgb::new(250, 251, 253));
     // title band
     dl.text(cw as f32 / 2.0, 14.0, 15.0, "b", Rgb::new(70, 78, 94), "자동 재작도 · Rust LLM Diagram Brain");
+    dl.text(cw as f32 / 2.0, 30.0, 10.0, "m", Rgb::new(120, 128, 142), &format!("{} · 계통 {}개 · 연결 {}개", crate::brain::EXPERT_NAMES[inf.expert], loops.loops.len(), g.edges.len()));
 
     let mut back_edges = 0usize;
-    for e in &g.edges {
+    let mut flow: Vec<(usize, [u8; 3], Vec<(f32, f32)>)> = Vec::new();
+    for (k, e) in g.edges.iter().enumerate() {
         let (a, b) = (&layout[e.a], &layout[e.b]);
         if e.a == e.b {
             continue;
         }
+        let li = loops.edge_loop.get(k).copied().unwrap_or(0);
+        let loop_ref = loops.loops.get(li);
+        let color = loop_ref.map(|l| l.color).unwrap_or(MEDIUMS[loops::UNKNOWN].color);
+        let rgb = Rgb::new(color[0], color[1], color[2]);
         let ax = a.x + a.w;
         let ay = a.y + a.h * 0.5;
         let bx = b.x;
         let by = b.y + b.h * 0.5;
-        let color = Rgb::new(96, 106, 124);
+        let pts: Vec<(f32, f32)>;
         if b.rank > a.rank {
             let midx = (ax + bx) * 0.5;
             if (ay - by).abs() < 1.0 {
-                dl.line(ax, ay, bx, by, 1.6, color);
-                dl.arrow(bx, by, 1.0, 0.0, 8.0, color);
+                pts = vec![(ax, ay), (bx, by)];
             } else {
-                dl.poly(&[(ax, ay), (midx, ay), (midx, by), (bx, by)], 1.6, color);
-                dl.arrow(bx, by, 1.0, 0.0, 8.0, color);
+                pts = vec![(ax, ay), (midx, ay), (midx, by), (bx, by)];
             }
+            dl.poly(&pts, 1.9, rgb);
+            dl.arrow(bx, by, 1.0, 0.0, 8.0, rgb);
         } else {
-            // backward / same-rank: route under the rows
-            let ych = (a.y + a.h).max(b.y + b.h) + 18.0 + (back_edges as f32 * 12.0);
+            let ych = (a.y + a.h).max(b.y + b.h) + 20.0 + (back_edges as f32 * 12.0);
             back_edges += 1;
-            dl.poly(&[(a.x + a.w * 0.5, a.y + a.h), (a.x + a.w * 0.5, ych), (b.x + b.w * 0.5, ych), (b.x + b.w * 0.5, b.y + b.h)], 1.4, Rgb::new(150, 120, 90));
-            dl.arrow(b.x + b.w * 0.5, b.y + b.h, 0.0, -1.0, 7.0, Rgb::new(150, 120, 90));
+            pts = vec![
+                (a.x + a.w * 0.5, a.y + a.h),
+                (a.x + a.w * 0.5, ych),
+                (b.x + b.w * 0.5, ych),
+                (b.x + b.w * 0.5, b.y + b.h),
+            ];
+            dl.poly(&pts, 1.7, rgb);
+            dl.arrow(b.x + b.w * 0.5, b.y + b.h, 0.0, -1.0, 7.0, rgb);
         }
+        // 애니메이션은 노드 밖(테두리)에서 시작해 테두리로 들어가게 자른다
+        let mut fp = pts.clone();
+        if fp.len() >= 2 {
+            fp[0] = (a.x + a.w + 4.0, ay);
+            let n = fp.len();
+            fp[n - 1] = (b.x - 4.0, by);
+        }
+        flow.push((li, color, fp));
     }
     // ── 5. node boxes ────────────────────────────────────────────────
     for ln in &layout {
@@ -232,8 +255,9 @@ pub fn redraw(g: &Graph, inf: &Inference) -> Redraw {
     let png = rasterize(&layout, g, cw, ch);
 
     // ── 8. flow report ───────────────────────────────────────────────
-    let summary = flow_summary(g, inf);
-    Redraw { w: cw, h: ch, display, svg, png, summary, layout }
+    let mut summary = loops::summary(g, inf, loops);
+    summary.extend(flow_summary(g, inf));
+    Redraw { w: cw, h: ch, display, svg, png, summary, layout, flow }
 }
 
 fn flow_summary(g: &Graph, inf: &Inference) -> Vec<String> {

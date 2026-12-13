@@ -69,8 +69,25 @@ fn cmd_analyze(png_path: &str, prefix: &str, learn: &str) -> Option<(usize, usiz
             g.degree_out
         );
     }
-    for e in &a.graph.edges {
-        println!("   edge {}->{} arrow={} pts={}", e.a + 1, e.b + 1, e.arrow, e.pts.len());
+    if std::env::var("DG_DEBUG").is_ok() {
+        for n in &a.inf.nodes {
+            let tops: Vec<String> = n
+                .top
+                .iter()
+                .map(|(c, p)| format!("{}:{:.2}", eng::brain::CATS[*c].en, p))
+                .collect();
+            let g = &a.graph.nodes[n.node];
+            println!(
+                "   top #{} {}x{} aspect={:.1} size={:.2} deg {}>{} glyphs={} hue={} sat={:.2} area={:.3} => {}",
+                n.node + 1, g.w, g.h, g.aspect(), (g.w.min(g.h) as f32) / a.graph.h as f32,
+                g.degree_in, g.degree_out, g.glyphs, g.hue, g.sat,
+                (g.w * g.h) as f32 / (a.graph.w * a.graph.h) as f32,
+                tops.join("  ")
+            );
+        }
+    }
+    for (k, e) in a.graph.edges.iter().enumerate() {
+        println!("   edge {}->{} arrow={} pts={} med={} color={:?} hue={} chroma={:.3}", e.a + 1, e.b + 1, e.arrow, e.pts.len(), eng::color::MEDIUMS[a.inf.edges[k].medium].en, e.color, eng::color::hue_bucket(e.color), eng::color::chroma(e.color));
     }
     let ok = a.graph.nodes.len();
     let _ = ok;

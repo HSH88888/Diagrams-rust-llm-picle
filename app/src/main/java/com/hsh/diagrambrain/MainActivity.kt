@@ -11,6 +11,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -101,6 +103,19 @@ fun DiagramApp(state: AppState) {
     var addDialog by remember { mutableStateOf(false) }
     var pendingConnect by remember { mutableStateOf<DiagNode?>(null) }
 
+    // 흐름 애니메이션 시계 — 배관을 따라 펄스가 흐른다 (약 60fps)
+    LaunchedEffect(state.playing, state.speed) {
+        if (!state.playing) return@LaunchedEffect
+        var last = System.nanoTime()
+        while (true) {
+            kotlinx.coroutines.delay(16)
+            val now = System.nanoTime()
+            state.phase += ((now - last) / 1_000_000_000f) * 0.30f * state.speed
+            if (state.phase > 1000f) state.phase = 0f
+            last = now
+        }
+    }
+
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         uri ?: return@rememberLauncherForActivityResult
         val bytes = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
@@ -128,7 +143,7 @@ fun DiagramApp(state: AppState) {
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        "계통도를 읽고, 흐름을 이해하고, 다시 그립니다 — 순수 Rust 판단 뇌 + 사람 교정 학습",
+                        "사진 한 장이면 계통도가 흐릅니다 — 순수 Rust Transformer 뇌 · 배관을 따라 흐르는 애니메이션",
                         color = Color(0xFFB7C3D8),
                         fontSize = 11.sp,
                     )
@@ -247,13 +262,14 @@ private fun AnalyzeTab(
             SampleChip("① 계통도", "전기 수배전") { state.loadSample(0) }
             SampleChip("② P&ID", "설비·배관") { state.loadSample(1) }
             SampleChip("③ 블록도", "제품·로직") { state.loadSample(2) }
+            SampleChip("④ 공조", "냉수·냉각수") { state.loadSample(3) }
         }
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            listOf("원본", "누끼", "AI 분석").forEachIndexed { i, label ->
+            listOf("원본", "누끼", "AI 흐름").forEachIndexed { i, label ->
                 FilterChip(
                     selected = state.view == i,
                     onClick = { state.view = i },
@@ -288,6 +304,9 @@ private fun AnalyzeTab(
                 )
             }
         }
+        if (state.view == 2) {
+            FlowControls(state)
+        }
         if (pendingConnect != null) {
             Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                 Text(
@@ -316,6 +335,55 @@ private fun AnalyzeTab(
             }
         }
         state.analysis?.let { a -> SummaryStrip(a) }
+    }
+}
+
+@Composable
+private fun FlowControls(state: AppState) {
+    val a = state.analysis ?: return
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Surface(
+                onClick = { state.playing = !state.playing },
+                shape = RoundedCornerShape(9.dp),
+                color = if (state.playing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
+            ) {
+                Text(
+                    if (state.playing) "일시정지" else "재생",
+                    Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    fontSize = 12.sp,
+                    color = if (state.playing) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+            }
+            Text("속도", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            listOf(0.5f, 1f, 2f).forEach { sp ->
+                FilterChip(
+                    selected = state.speed == sp,
+                    onClick = { state.speed = sp; state.playing = true },
+                    label = { Text(if (sp == 1f) "1x" else if (sp == 0.5f) "0.5x" else "2x", fontSize = 10.sp) },
+                )
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            a.loops.take(10).forEach { l ->
+                val on = state.loopFocus == l.id
+                Surface(
+                    onClick = { state.loopFocus = if (on) null else l.id },
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (on) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                ) {
+                    Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(9.dp).background(Color(parseColor(l.color)), CircleShape))
+                        Spacer(Modifier.width(5.dp))
+                        Text("${l.mediumKo} · ${l.edges}", fontSize = 10.sp)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -410,12 +478,17 @@ private fun DiagramCanvas(state: AppState, onSelect: (DiagNode?, DiagEdge?) -> U
                 scale(s, s, pivot = Offset.Zero)
             }) {
                 drawIntoCanvas { c ->
+                    val sel = state.selectedNode
+                        ?: state.loopFocus?.let { id -> a.nodes.firstOrNull { it.loop == id } }
                     OverlayPainter.draw(
                         c.nativeCanvas,
                         a,
                         showNodes = true,
                         showEdges = true,
-                        selected = state.selectedNode,
+                        selected = sel,
+                        animate = state.playing,
+                        phase = state.phase,
+                        dimOthers = state.loopFocus != null || sel != null,
                     )
                 }
             }
@@ -517,10 +590,28 @@ private fun RedrawTab(state: AppState) {
                         dstOffset = IntOffset(dx.roundToInt(), dy.roundToInt()),
                         dstSize = IntSize((image.width * s).roundToInt(), (image.height * s).roundToInt()),
                     )
+                    val a = state.analysis
+                    if (a != null && state.playing && a.redrawFlow.isNotEmpty()) {
+                        withTransform({
+                            translate(dx, dy)
+                            scale(s, s, pivot = Offset.Zero)
+                        }) {
+                            drawIntoCanvas { c ->
+                                OverlayPainter.drawFlow(
+                                    c.nativeCanvas,
+                                    a.redrawFlow,
+                                    state.phase,
+                                    state.redrawScale,
+                                    state.loopFocus ?: -1,
+                                )
+                            }
+                        }
+                    }
                 }
                 Spacer(Modifier.weight(1f))
             }
         }
+        FlowControls(state)
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -578,6 +669,9 @@ private fun NodeSheet(state: AppState, node: DiagNode, onClose: () -> Unit, onSt
         "panel" to "배전반", "motor" to "전동기", "meter" to "계량기", "load" to "부하",
         "tank" to "저장 탱크", "pump" to "펌프", "valve" to "밸브", "hx" to "열교환기",
         "instrument" to "계기", "pid_controller" to "제어기", "piping" to "배관",
+        "cooling_tower" to "냉각탑", "chiller" to "냉동기", "boiler" to "보일러", "ahu" to "공조기",
+        "header" to "헤더", "fan" to "팬", "coil" to "코일", "room" to "실내", "duct" to "덕트",
+        "hopper" to "호퍼", "silo" to "사일로", "blower" to "송풍기", "pond" to "저수조", "damper" to "댐퍼",
         "input" to "입력", "sensor" to "센서", "processor" to "처리부", "decision" to "판단 분기",
         "output" to "출력", "display" to "표시부", "power" to "전원부",
     )

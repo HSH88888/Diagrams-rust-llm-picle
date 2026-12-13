@@ -1,6 +1,6 @@
 [package]
 name = "diagrams-engine"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 rust-version = "1.70"
 description = "Rust LLM Diagram Brain — 순수 Rust 계통도 인식·재작도 엔진 (외부 크레이트 0개)"

@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
@@ -35,6 +36,12 @@ class AppState(private val context: Context) {
     var learnCount by mutableStateOf(0)
     var domainHint by mutableStateOf<Int?>(null)
     var lastAction by mutableStateOf("")
+    /** 흐름 애니메이션 */
+    var playing by mutableStateOf(true)
+    var speed by mutableFloatStateOf(1f)
+    var phase by mutableFloatStateOf(0f)
+    var loopFocus by mutableStateOf<Int?>(null)
+    val redrawScale = 1.35f
 
     private var rgba: ByteArray? = null
     private var srcW = 0
@@ -67,7 +74,8 @@ class AppState(private val context: Context) {
 
     /** 샘플 3종(①계통도 ②P&ID ③블록도)을 종이 사진처럼 그려서 바로 분석한다. */
     fun loadSample(idx: Int) {
-        domainHint = idx
+        // 샘플 ④ 는 공조설비(P&ID 계열)
+        domainHint = if (idx >= 3) 1 else idx
         val display = NativeBrain.sample(idx)
         val bmp = renderSample(display)
         status = "샘플 ${idx + 1} 불러오는 중…"
@@ -109,7 +117,7 @@ class AppState(private val context: Context) {
             val cutBytes = NativeBrain.cutout(buf, srcW, srcH)
             val cutBmp = rgbaToBitmap(cutBytes, srcW, srcH)
             val redraw = parsed?.let {
-                DisplayRenderer().toBitmap(it.display, it.redrawW, it.redrawH, 1.35f)
+                DisplayRenderer().toBitmap(it.display, it.redrawW, it.redrawH, redrawScale)
             }
             val ms = System.currentTimeMillis() - t0
             post {
@@ -120,7 +128,7 @@ class AppState(private val context: Context) {
                 status = if (parsed == null) {
                     "분석하지 못했습니다"
                 } else {
-                    "${parsed.domainKo} · 노드 ${parsed.nodes.size}개 · 연결 ${parsed.edges.size}개 · ${ms}ms"
+                    "${parsed.domainKo} · 노드 ${parsed.nodes.size}개 · 연결 ${parsed.edges.size}개 · 계통 ${parsed.loops.size}개 · ${ms}ms"
                 }
             }
         }.start()

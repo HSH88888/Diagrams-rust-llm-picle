@@ -55,12 +55,17 @@ pub struct Node {
     pub kind: ShapeKind,
     pub hollow: f32,
     pub ink_ratio: f32,
+    /// bbox 대비 채움 비율 (area / w·h)
+    pub fill: f32,
     pub label: String,
     pub glyphs: usize,
     pub text_h: usize,
     pub degree_in: usize,
     pub degree_out: usize,
     pub stroke: [u8; 3],
+    /// 획 색의 색상환 칸(0..8)과 채도 — Transformer 입력
+    pub hue: u8,
+    pub sat: f32,
 }
 
 impl Node {
@@ -85,10 +90,13 @@ impl Node {
 pub struct Edge {
     pub a: usize,
     pub b: usize,
+    /// 실제 배관·전선을 따라간 웨이포인트(꺾이는 점 포함)
     pub pts: Vec<(f32, f32)>,
     pub arrow: bool,
     pub dir_known: bool,
     pub len: f32,
+    /// 선에서 잰 획 색 (컬러 P&ID 의 매체 구분)
+    pub color: [u8; 3],
 }
 
 #[derive(Clone, Debug)]
@@ -115,6 +123,8 @@ pub struct GraphStats {
 pub struct Graph {
     pub w: usize,
     pub h: usize,
+    /// 입력 사진 대비 확대 배수 (좌표는 확대 공간; 밖으로 낼 때 나눈다)
+    pub scale: usize,
     /// 사람이 고른 영역 힌트(0 전기 · 1 배관 · 2 로직). 없으면 뇌가 스스로 고른다.
     pub hint: Option<usize>,
     pub nodes: Vec<Node>,
@@ -424,12 +434,16 @@ fn box_kind(corner: f32, mid: f32, inner: f32, bw: usize, bh: usize) -> ShapeKin
 fn perimeter_coverage(mask: &[u8], w: usize, h: usize, x: usize, y: usize, bw: usize, bh: usize) -> f32 {
     let mut hit = 0u32;
     let mut total = 0u32;
+    // 선을 따라(±3) 그리고 선에 수직으로(±5) 함께 본다 — 후보 상자가 몇 px
+    // 패딩되어 있어도 진짜 테두리를 찾는다.
     let check = |px: i32, py: i32, vertical: bool| -> bool {
-        for d in -4i32..=4 {
-            let xx = if vertical { px + 0 } else { px + d };
-            let yy = if vertical { py + d } else { py + 0 };
-            if xx >= 0 && yy >= 0 && (xx as usize) < w && (yy as usize) < h && mask[yy as usize * w + xx as usize] > 0 {
-                return true;
+        for d in -3i32..=3 {
+            for e in -5i32..=5 {
+                let xx = if vertical { px + e } else { px + d };
+                let yy = if vertical { py + d } else { py + e };
+                if xx >= 0 && yy >= 0 && (xx as usize) < w && (yy as usize) < h && mask[yy as usize * w + xx as usize] > 0 {
+                    return true;
+                }
             }
         }
         false
@@ -457,6 +471,10 @@ fn perimeter_coverage(mask: &[u8], w: usize, h: usize, x: usize, y: usize, bw: u
         yy += 2;
     }
     hit as f32 / total.max(1) as f32
+}
+
+fn text_mask_coverage(tm: &[u8], w: usize, c: &BoxCand) -> f32 {
+    mask_frac(tm, w, c.x, c.y, c.w, c.h)
 }
 
 fn iou(ax: usize, ay: usize, aw: usize, ah: usize, bx: usize, by: usize, bw: usize, bh: usize) -> f32 {
@@ -1180,7 +1198,7 @@ fn detect_icons(
 
 /* ── 5. assemble ─────────────────────────────────────────────────────── */
 
-pub fn build(cut: &Cutout) -> Graph {
+pub fn build(cut: &Cutout, img: &crate::png::Image, scale: usize) -> Graph {
     let w = cut.w;
     let h = cut.h;
     let mask = &cut.mask;
@@ -1262,12 +1280,161 @@ pub fn build(cut: &Cutout) -> Graph {
                 drop[i] = true;
             }
         }
+        let nd = drop.iter().filter(|&&d| d).count();
+        if std::env::var("DG_DEBUG").is_ok() {
+            eprintln!("parent-merge dropped {}", nd);
+        }
         let mut k = 0;
         kept.retain(|_| {
             let d = drop[k];
             k += 1;
             !d
         });
+    }
+    if std::env::var("DG_DEBUG").is_ok() {
+        eprintln!("before filters: {}", kept.len());
+    }
+    // 글자가 차지한 후보(제목·설명 글줄)는 부품이 아니다
+    let mut dbg_drop_text = 0;
+    let mut dbg_drop_asp = 0;
+    let mut dbg_drop_area = 0;
+    let mut dbg_drop_blank = 0;
+    kept.retain(|c| {
+        if c.w < 14 || c.h < 12 {
+            return false;
+        }
+        let tf = mask_frac(&text_mask, w, c.x, c.y, c.w, c.h);
+        // 글자가 차지했더라도 둘레에 선이 있으면 부품 상자다.
+        // 둘레 선이 없으면 제목·설명 글줄이므로 부품이 아니다.
+        if c.w < w / 2 && c.h < h / 3 && text_mask_coverage(&text_mask, w, c) > 0.5 {
+            let per = perimeter_coverage(mask, w, h, c.x, c.y, c.w, c.h);
+            if per < 0.45 {
+                if std::env::var("DG_DEBUG").is_ok() {
+                    eprintln!("  drop text-only {}x{}@({},{}) per={:.2}", c.w, c.h, c.x, c.y, per);
+                }
+                dbg_drop_text += 1;
+                return false;
+            }
+        }
+        // 화면을 크게 덮는 닫힌 영역은 테두리/도면 틀이나 큰 덩어리
+        if c.w > w * 30 / 100 && c.h > h * 30 / 100 {
+            let ink = ink_frac(mask, w, h, c.x as i32, c.y as i32, (c.x + c.w) as i32, (c.y + c.h) as i32);
+            if ink < 0.06 {
+                return false;
+            }
+        }
+        // 배관에 둘러싸인 빈 공간은 부품이 아니다 (부품은 도면의 일부만 차지한다)
+        if (c.w * c.h) as f32 > (w * h) as f32 * 0.07 {
+            // 큰 영역: 네 모서리에 선이 있는 진짜 상자만 남긴다
+            let (corner, _, _) = box_corners(mask, w, h, c.x, c.y, c.w, c.h);
+            if corner < 0.45 {
+                dbg_drop_blank += 1;
+                return false;
+            }
+        }
+        // 너무 길쭉한 조각(세로 배관·덕트 한 토막)은 부품이 아니다
+        let asp = c.w as f32 / c.h.max(1) as f32;
+        if asp < 0.28 || asp > 14.0 {
+            dbg_drop_asp += 1;
+            return false;
+        }
+        if (c.w * c.h) as f32 / (w * h) as f32 > 0.012 || c.w > 60 || c.h > 60 {
+            // 설비는 조금 크다 — 아래 글자 검사에서 살아남는다
+        } else if c.w * c.h < 260 {
+            dbg_drop_area += 1;
+            return false;
+        }
+        // 글자가 빽빽한 작은 덩어리(부품 이름·설명)는 부품이 아니다
+        {
+            let mut smalls = 0usize;
+            let mut sa = 0usize;
+            for cc in comps.iter().skip(1) {
+                if cc.minx >= c.x && cc.miny >= c.y && cc.maxx < c.x + c.w && cc.maxy < c.y + c.h && cc.area >= 6 && cc.area < 900 {
+                    smalls += 1;
+                    sa += cc.area;
+                }
+            }
+            let frac = sa as f32 / (c.w * c.h).max(1) as f32;
+            if smalls >= 2 && frac > 0.16 && c.w < w / 3 && c.h < h / 4 {
+                if perimeter_coverage(mask, w, h, c.x, c.y, c.w, c.h) < 0.45 {
+                    return false;
+                }
+            }
+        }
+        true
+    });
+    if std::env::var("DG_DEBUG").is_ok() {
+        eprintln!("filters: text={} aspect={} small={} blank={} kept={}", dbg_drop_text, dbg_drop_asp, dbg_drop_area, dbg_drop_blank, kept.len());
+    }
+    // 설비의 외곽 상자(공조기·배전반처럼 작은 부품을 품은 장비)는 장비 하나로 묶는다.
+    // 도면 테두리(전체의 55% 이상)는 여전히 버린다.
+    {
+        let mut drop = vec![false; kept.len()];
+        for i in 0..kept.len() {
+            let a = kept[i].clone();
+            let area = (a.w * a.h) as f32 / (w * h).max(1) as f32;
+            if !(0.02..=0.30).contains(&area) || a.w > w * 55 / 100 || a.h > h * 55 / 100 {
+                continue;
+            }
+            let aspect = a.w as f32 / a.h as f32;
+            if !(0.8..=6.0).contains(&aspect) {
+                continue;
+            }
+            let inside: Vec<usize> = (0..kept.len())
+                .filter(|&j| {
+                    j != i && {
+                        let b = &kept[j];
+                        let ia = ((b.w * b.h) as f32) / (a.w * a.h).max(1) as f32;
+                        b.x >= a.x && b.y >= a.y && b.x + b.w <= a.x + a.w && b.y + b.h <= a.y + a.h && ia < 0.55
+                    }
+                })
+                .collect();
+            if inside.len() >= 2 {
+                let per = perimeter_coverage(mask, w, h, a.x, a.y, a.w, a.h);
+                if per > 0.62 {
+                    for j in inside {
+                        drop[j] = true;
+                    }
+                }
+            }
+        }
+        let nd = drop.iter().filter(|&&d| d).count();
+        if std::env::var("DG_DEBUG").is_ok() {
+            eprintln!("parent-merge dropped {}", nd);
+        }
+        let mut k = 0;
+        kept.retain(|_| {
+            let d = drop[k];
+            k += 1;
+            !d
+        });
+    }
+    if std::env::var("DG_DEBUG").is_ok() {
+        eprintln!("kept={} of allbo", kept.len());
+        for c in kept.iter().take(60) {
+            let tf = mask_frac(&text_mask, w, c.x, c.y, c.w, c.h);
+            let ink = ink_frac(mask, w, h, c.x as i32, c.y as i32, (c.x + c.w) as i32, (c.y + c.h) as i32);
+            let mut smalls = 0usize;
+            let mut sa = 0usize;
+            for cc in comps.iter().skip(1) {
+                if cc.minx >= c.x && cc.miny >= c.y && cc.maxx < c.x + c.w && cc.maxy < c.y + c.h && cc.area >= 6 && cc.area < 900 {
+                    smalls += 1;
+                    sa += cc.area;
+                }
+            }
+            eprintln!(
+                "  cand {}x{}@({},{}) {:?} ink={:.2} tf={:.2} small={} sa={:.2}",
+                c.w,
+                c.h,
+                c.x,
+                c.y,
+                c.kind,
+                ink,
+                tf,
+                smalls,
+                sa as f32 / (c.w * c.h).max(1) as f32
+            );
+        }
     }
     kept.sort_by_key(|c| (c.y / 24, c.x));
 
@@ -1281,6 +1448,10 @@ pub fn build(cut: &Cutout) -> Graph {
             kind = ShapeKind::Rect;
         }
         let ink = ink_frac(mask, w, h, c.x as i32, c.y as i32, (c.x + c.w) as i32, (c.y + c.h) as i32);
+        // 실제 후보 픽셀 밀도: bbox 안의 잉크가 아니라 검출된 덩어리의 채움
+        let fill = (ink * (c.w * c.h) as f32 / (c.w * c.h).max(1) as f32).clamp(0.0, 1.0);
+        let col = crate::color::sample_color(img, c.x as f32 + c.w as f32 * 0.5, c.y as f32 + c.h as f32 * 0.5, 3)
+            .unwrap_or([60, 66, 78]);
         nodes.push(Node {
             id: nodes.len(),
             base: nodes.len(),
@@ -1291,12 +1462,15 @@ pub fn build(cut: &Cutout) -> Graph {
             kind,
             hollow: 1.0 - inner,
             ink_ratio: ink,
+            fill,
             label: String::new(),
             glyphs: 0,
             text_h: 0,
             degree_in: 0,
             degree_out: 0,
-            stroke: [40, 46, 58],
+            stroke: col,
+            hue: crate::color::hue_bucket(col),
+            sat: crate::color::chroma(col),
         });
     }
 
@@ -1374,10 +1548,14 @@ pub fn build(cut: &Cutout) -> Graph {
         }
     }
     let skel = thin(&wire, w, h);
-    let (edges, wires_n) = walk_edges(&skel, mask, &mut nodes, w, h);
+    let (mut edges, wires_n) = walk_edges(&skel, mask, &mut nodes, w, h);
+    // 선 색은 원본 사진에서 잰다 — 컬러 P&ID 의 매체(물/회/공기) 구분
+    for e in edges.iter_mut() {
+        e.color = crate::color::path_color(img, &e.pts);
+    }
     stats.wires = wires_n;
     stats.arrow_ends = edges.iter().filter(|e| e.arrow).count();
-    Graph { w, h, hint: None, nodes, edges, texts, stats }
+    Graph { w, h, scale, hint: None, nodes, edges, texts, stats }
 }
 
 /* ── skeleton walking: straight through crossings, stop at a node ─────── */
@@ -1598,12 +1776,28 @@ fn walk_edges(skel: &[u8], mask: &[u8], nodes: &mut Vec<Node>, w: usize, h: usiz
         if plen < 12.0 || plen > euclid * 2.6 + 60.0 {
             continue;
         }
-        if edges.iter().any(|e| (e.a == port.node && e.b == other) || (e.a == other && e.b == port.node)) {
-            continue;
+        // 같은 두 부품 사이에도 급수/환수처럼 두 줄이 지나간다: 경로가 다르면 따로 센다
+        {
+            let mut dup = false;
+            for e in edges.iter() {
+                let same = (e.a == port.node && e.b == other) || (e.a == other && e.b == port.node);
+                if !same {
+                    continue;
+                }
+                let (mx1, my1) = e.pts[e.pts.len() / 2];
+                let (mx2, my2) = path[path.len() / 2];
+                if ((mx1 - mx2).powi(2) + (my1 - my2).powi(2)).sqrt() < 26.0 {
+                    dup = true;
+                    break;
+                }
+            }
+            if dup {
+                continue;
+            }
         }
         let a_arrow = solid_at(mask, w, h, ax, ay, 6) > 0.52;
         let b_arrow = solid_at(mask, w, h, bx, by, 6) > 0.52;
-        let (from, to, arrow, known) = if b_arrow && !a_arrow {
+        let (mut from, mut to, arrow, known) = if b_arrow && !a_arrow {
             (port.node, other, true, true)
         } else if a_arrow && !b_arrow {
             (other, port.node, true, true)
@@ -1611,10 +1805,19 @@ fn walk_edges(skel: &[u8], mask: &[u8], nodes: &mut Vec<Node>, w: usize, h: usiz
             let (l, r) = order_lr(nodes, port.node, other);
             (l, r, a_arrow && b_arrow, false)
         };
+        if from != port.node {
+            // 경로 방향을 from→to 로 맞춘다(애니메이션이 이 방향으로 흐른다)
+            path.reverse();
+        }
+        let pts = waypoints(&path);
+        if pts.len() < 2 {
+            continue;
+        }
+        let len2: f32 = pts.windows(2).map(|p| ((p[1].0 - p[0].0).powi(2) + (p[1].1 - p[0].1).powi(2)).sqrt()).sum();
         nodes[from].degree_out += 1;
         nodes[to].degree_in += 1;
         walked += 1;
-        edges.push(Edge { a: from, b: to, pts: path, arrow, dir_known: known, len: plen });
+        edges.push(Edge { a: from, b: to, pts, arrow, dir_known: known, len: len2, color: [80, 86, 98] });
     }
     if dbg {
         eprintln!("edges from walk={} walked={}", edges.len(), walked);
@@ -1683,35 +1886,81 @@ fn order_lr(nodes: &[Node], a: usize, b: usize) -> (usize, usize) {
 }
 
 fn push_edge(edges: &mut Vec<Edge>, nodes: &mut [Node], from: usize, to: usize, path: &[(usize, usize)], arrow: bool, known: bool) {
-    let pts: Vec<(f32, f32)> = simplify(path);
+    let pts: Vec<(f32, f32)> = waypoints(&path.iter().map(|&(x, y)| (x as f32, y as f32)).collect::<Vec<_>>());
     let len: f32 = pts.windows(2).map(|p| ((p[1].0 - p[0].0).powi(2) + (p[1].1 - p[0].1).powi(2)).sqrt()).sum();
     if len < 10.0 {
         return;
     }
     nodes[from].degree_out += 1;
     nodes[to].degree_in += 1;
-    edges.push(Edge { a: from, b: to, pts, arrow, dir_known: known, len });
+    edges.push(Edge { a: from, b: to, pts, arrow, dir_known: known, len, color: [80, 86, 98] });
 }
 
-fn simplify(path: &[(usize, usize)]) -> Vec<(f32, f32)> {
-    let p: Vec<(f32, f32)> = path.iter().map(|&(x, y)| (x as f32, y as f32)).collect();
-    if p.len() < 2 {
-        return p;
+/// 골격 픽셀 경로 → 꺾이는 점만 남긴 웨이포인트.
+/// RDP(직선 근사)로 줄이고, 거의 수평/수직인 구간은 정확히 축에 붙인다.
+/// 애니메이션 펄스는 이 점들을 따라가므로 90° 꺾임이 그대로 살아난다.
+pub fn waypoints(path: &[(f32, f32)]) -> Vec<(f32, f32)> {
+    if path.len() < 2 {
+        return path.to_vec();
     }
-    let mut out = vec![p[0]];
-    let mut last = p[0];
-    for &cur in p.iter().skip(1) {
-        if (cur.0 - last.0).abs() + (cur.1 - last.1).abs() >= 18.0 {
-            out.push(cur);
-            last = cur;
+    let mut pts = rdp(path, 2.2);
+    // 축 정렬 스냅: 이웃과의 dx/dy 가 작으면 0 으로
+    for i in 0..pts.len() {
+        let (x, y) = pts[i];
+        let prev = if i > 0 { Some(pts[i - 1]) } else { None };
+        let next = if i + 1 < pts.len() { Some(pts[i + 1]) } else { None };
+        let (mut nx, mut ny) = (x, y);
+        if let (Some(p), Some(n)) = (prev, next) {
+            if (p.1 - y).abs() < 3.0 && (n.1 - y).abs() < 3.0 {
+                ny = (p.1 + n.1) * 0.5;
+            }
+            if (p.0 - x).abs() < 3.0 && (n.0 - x).abs() < 3.0 {
+                nx = (p.0 + n.0) * 0.5;
+            }
         }
+        pts[i] = (nx, ny);
     }
-    if let Some(&l) = p.last() {
-        if out.last().map(|&o| (o.0 - l.0).abs() + (o.1 - l.1).abs() > 2.0).unwrap_or(true) {
-            out.push(l);
+    // 중복 제거
+    let mut out: Vec<(f32, f32)> = Vec::new();
+    for p in pts {
+        if out.last().map(|&q| (q.0 - p.0).abs() + (q.1 - p.1).abs() < 0.8).unwrap_or(false) {
+            continue;
         }
+        out.push(p);
+    }
+    if out.len() < 2 {
+        out = path.to_vec();
     }
     out
+}
+
+fn rdp(path: &[(f32, f32)], eps: f32) -> Vec<(f32, f32)> {
+    if path.len() < 3 {
+        return path.to_vec();
+    }
+    let a = path[0];
+    let b = path[path.len() - 1];
+    let mut worst = 0.0f32;
+    let mut idx = 0usize;
+    let dx = b.0 - a.0;
+    let dy = b.1 - a.1;
+    let denom = (dx * dx + dy * dy).sqrt().max(1e-4);
+    for (i, p) in path.iter().enumerate().take(path.len() - 1).skip(1) {
+        let d = ((p.0 - a.0) * dy - (p.1 - a.1) * dx).abs() / denom;
+        if d > worst {
+            worst = d;
+            idx = i;
+        }
+    }
+    if worst > eps {
+        let mut left = rdp(&path[..=idx], eps);
+        let right = rdp(&path[idx..], eps);
+        left.pop();
+        left.extend(right);
+        left
+    } else {
+        vec![a, b]
+    }
 }
 
 fn arrowhead(mask: &[u8], w: usize, h: usize, end: (usize, usize), path: &[(usize, usize)], nodes: &[Node]) -> bool {
@@ -2038,12 +2287,15 @@ pub fn apply_edits(g: &mut Graph, edits: &str) {
             kind,
             hollow: 1.0,
             ink_ratio: 0.0,
+            fill: 0.0,
             label,
             glyphs: 2,
             text_h: 16,
             degree_in: 0,
             degree_out: 0,
             stroke: [40, 46, 58],
+            hue: 7,
+            sat: 0.0,
         });
         added += 1;
     }
@@ -2063,6 +2315,7 @@ pub fn apply_edits(g: &mut Graph, edits: &str) {
                     arrow: true,
                     dir_known: true,
                     len: (((x2 - x1).pow(2) + (y2 - y1).pow(2)) as f32).sqrt(),
+                    color: [60, 66, 78],
                 });
             }
         }
