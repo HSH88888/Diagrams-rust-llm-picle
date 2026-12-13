@@ -1,0 +1,15 @@
+# Rust
+/rust/target/
+/target/
+/build-tmp/
+# Android
+/build/
+/app/build/
+/.gradle/
+/local.properties
+*.iml
+.idea/
+# 서명키는 저장소에 올리지 않는다
+*.keystore
+# 시험용 임시
+/build/robolectric/

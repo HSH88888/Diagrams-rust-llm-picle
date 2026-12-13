@@ -1,0 +1,11 @@
+[package]
+name = "diagram-brain-cli"
+version = "1.0.0"
+edition = "2021"
+
+[[bin]]
+name = "dgbench"
+path = "src/main.rs"
+
+[dependencies]
+diagrams-engine = { path = "../engine" }

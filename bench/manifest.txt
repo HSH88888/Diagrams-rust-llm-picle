@@ -1,0 +1,11 @@
+# name|path|exp_nodes|exp_edges|domain
+apollo|bench/diagrams/apollo.png|15|16|block
+resp|bench/diagrams/resp_flat.png|8|10|block
+process_gp1|bench/diagrams/process_gp1.png|11|20|pid
+pid_full|bench/diagrams/pid_full.png|12|18|pid
+pid_schema|bench/diagrams/pid_schema.png|12|18|pid
+chiller|bench/diagrams/chiller.png|14|20|hvac
+sl_fusebox|bench/diagrams/sl_fusebox.png|9|12|electrical
+sl_wiring|bench/diagrams/sl_wiring.png|8|10|electrical
+dol_starter|bench/diagrams/dol_starter.png|8|12|electrical
+ups|bench/diagrams/ups.png|24|28|electrical

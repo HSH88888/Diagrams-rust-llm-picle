@@ -1,0 +1,6 @@
+{
+  global:
+    Java_com_hsh_diagrambrain_NativeBrain_*;
+    dg_*;
+  local: *;
+};
