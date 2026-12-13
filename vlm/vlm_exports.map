@@ -1,0 +1,6 @@
+{
+  global:
+    Java_com_hsh_diagrambrain_NativeVlm_*;
+    dgv_*;
+  local: *;
+};

@@ -301,6 +301,8 @@ pub struct NodeInfer {
     pub conf: f32,
     pub top: Vec<(usize, f32)>,
     pub expert: usize,
+    /// v2.0.0 — 비전(Qwen3.5-4B)이 확인한 부품인가 (0 아니오 · 1 예)
+    pub vis: u8,
 }
 
 #[derive(Clone, Debug)]
@@ -567,6 +569,7 @@ impl Brain {
                     (c, pp)
                 }).collect(),
                 expert,
+                vis: 0,
             });
         }
         let mut order: Vec<usize> = (0..nnodes).collect();

@@ -151,3 +151,64 @@ Java_com_hsh_diagrambrain_NativeBrain_learn(JNIEnv *env, jclass cls, jstring pat
     (*env)->ReleaseStringUTFChars(env, line, l);
     return ok ? JNI_TRUE : JNI_FALSE;
 }
+
+/* ── v2.0.0 — 2단계(비전) 판독 · 모델 내려받기 ───────────────────────── */
+
+JNIEXPORT jstring JNICALL
+Java_com_hsh_diagrambrain_NativeBrain_analyzeVision(JNIEnv *env, jclass cls, jbyteArray rgba,
+                                                    jint w, jint h, jstring learn, jstring edits,
+                                                    jstring vision) {
+    (void) cls;
+    jint len = 0;
+    uint8_t *buf = copy_bytes(env, rgba, &len);
+    const char *path = learn == NULL ? "" : (*env)->GetStringUTFChars(env, learn, NULL);
+    const char *ed = edits == NULL ? "" : (*env)->GetStringUTFChars(env, edits, NULL);
+    const char *vi = vision == NULL ? "" : (*env)->GetStringUTFChars(env, vision, NULL);
+    int32_t out_len = 0;
+    uint8_t *out = dg_analyze_vision(buf, w, h, path, ed, vi, &out_len);
+    if (learn != NULL) (*env)->ReleaseStringUTFChars(env, learn, path);
+    if (edits != NULL) (*env)->ReleaseStringUTFChars(env, edits, ed);
+    if (vision != NULL) (*env)->ReleaseStringUTFChars(env, vision, vi);
+    free(buf);
+    return utf8_string(env, out, out_len);
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_hsh_diagrambrain_NativeBrain_visionPrompt(JNIEnv *env, jclass cls, jint w, jint h) {
+    (void) cls;
+    int32_t out_len = 0;
+    uint8_t *out = dg_vision_prompt(w, h, &out_len);
+    return utf8_string(env, out, out_len);
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_hsh_diagrambrain_NativeBrain_modelPlan(JNIEnv *env, jclass cls, jstring dir) {
+    (void) cls;
+    const char *d = dir == NULL ? "" : (*env)->GetStringUTFChars(env, dir, NULL);
+    int32_t out_len = 0;
+    uint8_t *out = dg_model_plan(d, &out_len);
+    if (dir != NULL) (*env)->ReleaseStringUTFChars(env, dir, d);
+    return utf8_string(env, out, out_len);
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_hsh_diagrambrain_NativeBrain_modelState(JNIEnv *env, jclass cls, jstring dir) {
+    (void) cls;
+    const char *d = dir == NULL ? "" : (*env)->GetStringUTFChars(env, dir, NULL);
+    int32_t out_len = 0;
+    uint8_t *out = dg_model_state(d, &out_len);
+    if (dir != NULL) (*env)->ReleaseStringUTFChars(env, dir, d);
+    return utf8_string(env, out, out_len);
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_hsh_diagrambrain_NativeBrain_modelVerify(JNIEnv *env, jclass cls, jstring dir, jstring name) {
+    (void) cls;
+    const char *d = dir == NULL ? "" : (*env)->GetStringUTFChars(env, dir, NULL);
+    const char *n = name == NULL ? "" : (*env)->GetStringUTFChars(env, name, NULL);
+    int32_t out_len = 0;
+    uint8_t *out = dg_model_verify(d, n, &out_len);
+    if (dir != NULL) (*env)->ReleaseStringUTFChars(env, dir, d);
+    if (name != NULL) (*env)->ReleaseStringUTFChars(env, name, n);
+    return utf8_string(env, out, out_len);
+}

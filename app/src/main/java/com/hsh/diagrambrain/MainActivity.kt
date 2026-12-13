@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -163,79 +164,117 @@ fun DiagramApp(state: AppState) {
         return
     }
 
+    val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
+        android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    var samplesOpen by remember { mutableStateOf(false) }
+    var modelOpen by remember { mutableStateOf(false) }
+
     Scaffold(
         topBar = {
-            Surface(color = Color(0xFF101828)) {
-                Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 10.dp)) {
-                    Text(
-                        "Rust LLM Diagram Brain",
-                        color = Color.White,
-                        fontSize = 19.sp,
-                        style = MaterialTheme.typography.titleLarge,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        "사진 한 장이면 계통도가 흐릅니다 — 순수 Rust Transformer 뇌 · 배관을 따라 흐르는 애니메이션",
-                        color = Color(0xFFB7C3D8),
-                        fontSize = 11.sp,
-                    )
+            // 가로 화면에서는 제목을 왼쪽 패널이 맡는다 — 도면에 세로 자리를 다 준다
+            if (!landscape) {
+                Surface(color = Color(0xFF101828)) {
+                    Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 10.dp)) {
+                        Text(
+                            "Rust LLM Diagram Brain",
+                            color = Color.White,
+                            fontSize = 19.sp,
+                            style = MaterialTheme.typography.titleLarge,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            "사진 한 장이면 계통도가 흐릅니다 — 순수 Rust Transformer 뇌 · 2단계 비전 판독",
+                            color = Color(0xFFB7C3D8),
+                            fontSize = 11.sp,
+                        )
+                    }
                 }
             }
         },
         bottomBar = {
-            if (state.busy) {
-                Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
-                    Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(10.dp))
-                        Text(state.status, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            } else {
-                Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
-                    Text(
-                        state.status,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp),
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+            if (!landscape) {
+                StatusBar(state)
             }
         },
     ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize()) {
-            TabRow(selectedTabIndex = state.tab, containerColor = MaterialTheme.colorScheme.surface) {
-                Tab(selected = state.tab == 0, onClick = { state.tab = 0 }, text = { Text("분석 · 편집") })
-                Tab(selected = state.tab == 1, onClick = { state.tab = 1 }, text = { Text("자동 재작도") })
-            }
-            if (state.tab == 0) {
-                AnalyzeTab(
-                    state,
-                    onPick = { pickImage.launch("image/*") },
-                    onCamera = {
-                        val f = PhotoFile.create(context)
-                        cameraFile.value = f
-                        takePicture.launch(PhotoFile.uri(context, f))
-                    },
-                    onSelect = { node, edge ->
-                        state.selectedNode = node
-                        state.selectedEdge = edge
-                        showSheet = node != null || edge != null
-                    },
-                    onAdd = { addDialog = true },
-                    pendingConnect = pendingConnect,
-                    onConnectTarget = { target ->
-                        val first = pendingConnect
-                        if (first != null && target != null && first.id != target.id) {
-                            state.connect(first, target)
-                        }
-                        pendingConnect = null
-                    },
-                )
-            } else {
-                RedrawTab(state)
+        if (landscape) {
+            LandscapeBody(
+                state = state,
+                modifier = Modifier.padding(pad),
+                onPick = { pickImage.launch("image/*") },
+                onCamera = {
+                    val f = PhotoFile.create(context)
+                    cameraFile.value = f
+                    takePicture.launch(PhotoFile.uri(context, f))
+                },
+                onSelect = { node, edge ->
+                    state.selectedNode = node
+                    state.selectedEdge = edge
+                    showSheet = node != null || edge != null
+                },
+                onAdd = { addDialog = true },
+                pendingConnect = pendingConnect,
+                onConnectTarget = { target ->
+                    val first = pendingConnect
+                    if (first != null && target != null && first.id != target.id) {
+                        state.connect(first, target)
+                    }
+                    pendingConnect = null
+                },
+                onSamples = { samplesOpen = true },
+                onModel = { modelOpen = true },
+            )
+        } else {
+            Column(Modifier.padding(pad).fillMaxSize()) {
+                TabRow(selectedTabIndex = state.tab, containerColor = MaterialTheme.colorScheme.surface) {
+                    Tab(selected = state.tab == 0, onClick = { state.tab = 0 }, text = { Text("분석 · 편집") })
+                    Tab(selected = state.tab == 1, onClick = { state.tab = 1 }, text = { Text("자동 재작도") })
+                }
+                if (state.tab == 0) {
+                    AnalyzeTab(
+                        state,
+                        onPick = { pickImage.launch("image/*") },
+                        onCamera = {
+                            val f = PhotoFile.create(context)
+                            cameraFile.value = f
+                            takePicture.launch(PhotoFile.uri(context, f))
+                        },
+                        onSelect = { node, edge ->
+                            state.selectedNode = node
+                            state.selectedEdge = edge
+                            showSheet = node != null || edge != null
+                        },
+                        onAdd = { addDialog = true },
+                        pendingConnect = pendingConnect,
+                        onConnectTarget = { target ->
+                            val first = pendingConnect
+                            if (first != null && target != null && first.id != target.id) {
+                                state.connect(first, target)
+                            }
+                            pendingConnect = null
+                        },
+                        onSamples = { samplesOpen = true },
+                        onModel = { modelOpen = true },
+                    )
+                } else {
+                    RedrawTab(state, onModel = { modelOpen = true })
+                }
             }
         }
+    }
+
+    if (samplesOpen) {
+        SampleDialog(
+            onDismiss = { samplesOpen = false },
+            onPick = { i ->
+                state.loadSample(i)
+                samplesOpen = false
+            },
+        )
+    }
+
+    if (modelOpen) {
+        ModelDialog(state, onDismiss = { modelOpen = false })
     }
 
     if (showSheet) {
@@ -275,52 +314,22 @@ private fun AnalyzeTab(
     onAdd: () -> Unit,
     pendingConnect: DiagNode?,
     onConnectTarget: (DiagNode?) -> Unit,
+    onSamples: () -> Unit,
+    onModel: () -> Unit,
 ) {
-    // 도면 자리를 넓히려고 샘플·영역 줄은 접어 둔다 (늘 보이는 한 줄만 남긴다)
+    // 도면 자리를 넓히려고 영역 줄은 접어 둔다 (늘 보이는 한 줄만 남긴다)
     var tools by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Button(
-                onClick = onPick,
-                shape = RoundedCornerShape(9.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-            ) { Text("사진 선택", fontSize = 12.sp) }
-            OutlinedButton(
-                onClick = onCamera,
-                shape = RoundedCornerShape(9.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-            ) { Text("카메라", fontSize = 12.sp) }
-            listOf("원본", "누끼", "AI 흐름").forEachIndexed { i, label ->
-                SegChip(label, state.view == i, { state.view = i })
-            }
-            Spacer(Modifier.weight(1f))
-            Surface(
-                onClick = { tools = !tools },
-                shape = RoundedCornerShape(8.dp),
-                color = if (tools) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-            ) {
-                Text(
-                    if (tools) "▴ 접기" else "▾ 메뉴",
-                    Modifier.padding(horizontal = 7.dp, vertical = 6.dp),
-                    fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
+        AnalyzeToolbar(
+            state = state,
+            onPick = onPick,
+            onCamera = onCamera,
+            onSamples = onSamples,
+            onModel = onModel,
+            tools = tools,
+            onTools = { tools = !tools },
+        )
         if (tools) {
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                SampleChip("① 계통도", "전기 수배전") { state.loadSample(0) }
-                SampleChip("② P&ID", "설비·배관") { state.loadSample(1) }
-                SampleChip("③ 블록도", "제품·로직") { state.loadSample(2) }
-                SampleChip("④ 공조", "냉수·냉각수") { state.loadSample(3) }
-            }
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -341,6 +350,7 @@ private fun AnalyzeTab(
                 ) { Text("+ 노드", fontSize = 11.sp) }
             }
         }
+        VisionStrip(state)
         if (state.view == 2) {
             FlowControls(state, compact = !tools)
         }
@@ -355,23 +365,137 @@ private fun AnalyzeTab(
             }
         }
         Box(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 10.dp, vertical = 4.dp)) {
-            DiagramCanvas(
-                state = state,
-                onSelect = { node, edge ->
-                    if (pendingConnect != null) {
-                        onConnectTarget(node)
-                    } else {
-                        onSelect(node, edge)
-                    }
-                },
-            )
-            if (state.busy) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+            AnalyzeCanvas(state, onSelect, pendingConnect, onConnectTarget)
+        }
+        state.analysis?.let { a -> SummaryStrip(a) }
+    }
+}
+
+/** 툴바 한 줄 — 사진·카메라·보기·샘플·모델. 가로 화면에서는 왼쪽 패널에 들어간다. */
+@Composable
+private fun AnalyzeToolbar(
+    state: AppState,
+    onPick: () -> Unit,
+    onCamera: () -> Unit,
+    onSamples: () -> Unit,
+    onModel: () -> Unit,
+    tools: Boolean,
+    onTools: () -> Unit,
+    compact: Boolean = false,
+) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Button(
+                onClick = onPick,
+                shape = RoundedCornerShape(9.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            ) { Text("사진", fontSize = 12.sp) }
+            OutlinedButton(
+                onClick = onCamera,
+                shape = RoundedCornerShape(9.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+            ) { Text("카메라", fontSize = 12.sp) }
+            Surface(
+                onClick = onSamples,
+                shape = RoundedCornerShape(9.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+            ) { Text("샘플", Modifier.padding(horizontal = 9.dp, vertical = 6.dp), fontSize = 11.sp) }
+            Surface(
+                onClick = onModel,
+                shape = RoundedCornerShape(9.dp),
+                color = if (state.modelState?.complete == true) MaterialTheme.colorScheme.secondaryContainer
+                else MaterialTheme.colorScheme.surfaceVariant,
+            ) {
+                Text(
+                    if (state.vlmAvailable) "AI 모델" else "AI 모델 4B",
+                    Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                    fontSize = 11.sp,
+                )
+            }
+            if (!compact) {
+                Spacer(Modifier.weight(1f))
+                Surface(
+                    onClick = onTools,
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (tools) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                ) {
+                    Text(
+                        if (tools) "▴ 접기" else "▾ 메뉴",
+                        Modifier.padding(horizontal = 7.dp, vertical = 6.dp),
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }
-        state.analysis?.let { a -> SummaryStrip(a) }
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            listOf("원본", "누끼", "AI 흐름").forEachIndexed { i, label ->
+                SegChip(label, state.view == i, { state.view = i })
+            }
+        }
+    }
+}
+
+/** 도면 캔버스 한 덩어리 (세로·가로 화면이 같이 쓴다). */
+@Composable
+private fun AnalyzeCanvas(
+    state: AppState,
+    onSelect: (DiagNode?, DiagEdge?) -> Unit,
+    pendingConnect: DiagNode?,
+    onConnectTarget: (DiagNode?) -> Unit,
+) {
+    Box(Modifier.fillMaxSize()) {
+        DiagramCanvas(
+            state = state,
+            onSelect = { node, edge ->
+                if (pendingConnect != null) {
+                    onConnectTarget(node)
+                } else {
+                    onSelect(node, edge)
+                }
+            },
+        )
+        if (state.busy) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        }
+    }
+}
+
+/** 2단계 판독 상태 한 줄 — 켜져 있으면 무엇을 읽었는지, 없으면 어떻게 켜는지. */
+@Composable
+private fun VisionStrip(state: AppState) {
+    val v = state.vision
+    if (v == null && state.visionText == null) return
+    Surface(
+        color = if (v != null) Color(0xFFEAF6F8) else MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp),
+        shape = RoundedCornerShape(8.dp),
+    ) {
+        Row(Modifier.padding(horizontal = 8.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                v?.headline() ?: "2단계 판독 JSON 준비됨",
+                fontSize = 10.sp,
+                color = if (v != null) Color(0xFF0B5163) else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.weight(1f))
+            if (v != null && v.relabeled > 0) {
+                Text("이름 교정 ${v.relabeled}", fontSize = 10.sp, color = Color(0xFF0B5163))
+                Spacer(Modifier.width(6.dp))
+            }
+            TextButton(
+                onClick = { state.clearVision() },
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+            ) { Text("끄기", fontSize = 10.sp) }
+        }
     }
 }
 
@@ -401,7 +525,11 @@ private fun SegChip(
 private fun FlowControls(state: AppState, compact: Boolean = false) {
     val a = state.analysis ?: return
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             Surface(
                 onClick = { state.playing = !state.playing },
                 shape = RoundedCornerShape(9.dp),
@@ -411,6 +539,8 @@ private fun FlowControls(state: AppState, compact: Boolean = false) {
                     if (state.playing) "일시정지" else "재생",
                     Modifier.padding(horizontal = if (compact) 9.dp else 12.dp, vertical = if (compact) 4.dp else 6.dp),
                     fontSize = if (compact) 11.sp else 12.sp,
+                    maxLines = 1,
+                    softWrap = false,
                     color = if (state.playing) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer,
                 )
             }
@@ -423,8 +553,13 @@ private fun FlowControls(state: AppState, compact: Boolean = false) {
                 }, fontSize = 10.sp)
             }
             if (compact) {
-                Spacer(Modifier.weight(1f))
-                Text("계통 ${a.loops.size}개", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    "계통 ${a.loops.size}",
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
         if (!compact) {
@@ -509,6 +644,7 @@ private fun DiagramCanvas(state: AppState, onSelect: (DiagNode?, DiagEdge?) -> U
                     traceLayer = state.traceLayer,
                     selectedLine = state.selectedLine,
                     lineReversed = state.selectedLine?.let { state.reversedLines.contains(it.id) } ?: false,
+                    vision = state.vision,
                 )
             }
         },
@@ -789,6 +925,7 @@ private fun FullscreenViewer(state: AppState, target: FullscreenTarget, onClose:
                                 traceLayer = state.traceLayer,
                                 selectedLine = state.selectedLine,
                                 lineReversed = state.selectedLine?.let { state.reversedLines.contains(it.id) } ?: false,
+                                vision = state.vision,
                             )
                         }
                     } else {
@@ -809,12 +946,17 @@ private fun FullscreenViewer(state: AppState, target: FullscreenTarget, onClose:
         ) {
             Text("✕ 닫기", Modifier.padding(horizontal = 12.dp, vertical = 7.dp), color = Color.White, fontSize = 12.sp)
         }
-        FullscreenFlowBar(state, Modifier.align(Alignment.BottomStart).padding(12.dp))
+        // 조작 막대는 아래 왼쪽에만, 안내는 위 가운데로 — 가로 화면에서 서로 겹치지 않는다
+        FullscreenFlowBar(
+            state,
+            Modifier.align(Alignment.BottomStart).padding(start = 12.dp, end = 12.dp, bottom = 12.dp).fillMaxWidth(),
+        )
+        // 안내는 아래 오른쪽 — 계통 칩 줄(폭 78%)과 자리가 겹치지 않는다
         Text(
-            "두 손가락 확대 · 끌어서 이동 · 두 번 탭 1:1",
+            "두 손가락 확대 · 두 번 탭 1:1",
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(14.dp)
+                .padding(end = 12.dp, bottom = 16.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(Color(0x88101828))
                 .padding(horizontal = 8.dp, vertical = 4.dp),
@@ -851,7 +993,7 @@ private fun FullscreenFlowBar(state: AppState, modifier: Modifier = Modifier) {
         }
         if (a != null && a.loops.isNotEmpty()) {
             Row(
-                Modifier.horizontalScroll(rememberScrollState()),
+                Modifier.fillMaxWidth(0.78f).horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -959,7 +1101,7 @@ private fun SummaryStrip(a: Analysis) {
 }
 
 @Composable
-private fun RedrawTab(state: AppState) {
+private fun RedrawTab(state: AppState, onModel: () -> Unit = {}) {
     val bmp = state.redrawBitmap
     var note by remember { mutableStateOf("") }
     var report by remember { mutableStateOf(false) }
@@ -973,33 +1115,7 @@ private fun RedrawTab(state: AppState) {
                     Text("분석을 마치면 여기에 깨끗한 재작도가 나옵니다", color = Color(0xFF667085), fontSize = 13.sp)
                 }
             } else {
-                ZoomableDiagram(
-                    image = bmp.asImageBitmap(),
-                    key = bmp,
-                    modifier = Modifier.fillMaxSize(),
-                    maxZoom = 8f,
-                    background = Color(0xFFF7F9FC),
-                    overlay = { c ->
-                        val a = state.analysis
-                        if (a != null && state.playing && a.redrawFlow.isNotEmpty()) {
-                            OverlayPainter.drawFlow(c, a.redrawFlow, state.phase, state.redrawScale, state.loopFocus ?: -1)
-                        }
-                    },
-                    corner = {
-                        Surface(
-                            onClick = { state.fullscreen = FullscreenTarget.REDRAW },
-                            shape = RoundedCornerShape(16.dp),
-                            color = Color(0xD9101828),
-                            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
-                        ) {
-                            Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                FullscreenGlyph(Color.White)
-                                Spacer(Modifier.width(5.dp))
-                                Text("크게 보기", color = Color.White, fontSize = 11.sp)
-                            }
-                        }
-                    },
-                )
+                RedrawCanvas(state, Modifier.fillMaxSize())
             }
         }
         FlowControls(state, compact = true)
@@ -1019,6 +1135,11 @@ private fun RedrawTab(state: AppState) {
                 shape = RoundedCornerShape(10.dp),
                 contentPadding = PaddingValues(vertical = 6.dp),
             ) { Text("SVG 내보내기", fontSize = 12.sp) }
+            OutlinedButton(
+                onClick = onModel,
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+            ) { Text("AI 모델", fontSize = 12.sp) }
         }
         if (note.isNotEmpty()) {
             Text(note, Modifier.padding(horizontal = 14.dp, vertical = 4.dp), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1186,5 +1307,383 @@ private fun AddNodeDialog(onDismiss: () -> Unit, onAdd: (String, Int, Int) -> Un
                 }
             }
         }
+    }
+}
+
+
+/** 재작도 캔버스 한 덩어리 (세로·가로 화면이 같이 쓴다). */
+@Composable
+private fun RedrawCanvas(state: AppState, modifier: Modifier = Modifier) {
+    val bmp = state.redrawBitmap ?: return
+    ZoomableDiagram(
+        image = bmp.asImageBitmap(),
+        key = bmp,
+        modifier = modifier,
+        maxZoom = 8f,
+        background = Color(0xFFF7F9FC),
+        overlay = { c ->
+            val a = state.analysis
+            if (a != null && state.playing && a.redrawFlow.isNotEmpty()) {
+                OverlayPainter.drawFlow(c, a.redrawFlow, state.phase, state.redrawScale, state.loopFocus ?: -1)
+            }
+        },
+        corner = {
+            Surface(
+                onClick = { state.fullscreen = FullscreenTarget.REDRAW },
+                shape = RoundedCornerShape(16.dp),
+                color = Color(0xD9101828),
+                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+            ) {
+                Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FullscreenGlyph(Color.White)
+                    Spacer(Modifier.width(5.dp))
+                    Text("크게 보기", color = Color.White, fontSize = 11.sp)
+                }
+            }
+        },
+    )
+}
+
+/** 앱 아래 상태 줄 — 가로 화면에서는 왼쪽 패널이 대신한다. */
+@Composable
+private fun StatusBar(state: AppState) {
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (state.busy) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(10.dp))
+            }
+            Text(
+                state.status,
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+            )
+        }
+    }
+}
+
+/**
+ * 가로 화면 — 왼쪽 1/3 에 제목·탭·조작·요약, 오른쪽 2/3 에 도면을 세로 끝까지.
+ * 도면이 0 높이로 찌그러지지 않고, 손가락이 갈 곳이 넓다.
+ */
+@Composable
+private fun LandscapeBody(
+    state: AppState,
+    modifier: Modifier,
+    onPick: () -> Unit,
+    onCamera: () -> Unit,
+    onSelect: (DiagNode?, DiagEdge?) -> Unit,
+    onAdd: () -> Unit,
+    pendingConnect: DiagNode?,
+    onConnectTarget: (DiagNode?) -> Unit,
+    onSamples: () -> Unit,
+    onModel: () -> Unit,
+) {
+    var note by remember { mutableStateOf("") }
+    Row(modifier.fillMaxSize()) {
+        Column(
+            Modifier
+                .fillMaxWidth(LayoutMath.LEFT_FRACTION)
+                .fillMaxHeight()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        ) {
+            Text("Diagram Brain", fontSize = 15.sp, style = MaterialTheme.typography.titleMedium, color = Color(0xFF101828))
+            Text("사진 한 장이면 계통도가 흐릅니다", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(4.dp))
+            TabRow(selectedTabIndex = state.tab, containerColor = MaterialTheme.colorScheme.surface) {
+                Tab(selected = state.tab == 0, onClick = { state.tab = 0 }, text = { Text("분석", fontSize = 12.sp) })
+                Tab(selected = state.tab == 1, onClick = { state.tab = 1 }, text = { Text("재작도", fontSize = 12.sp) })
+            }
+            if (state.tab == 0) {
+                AnalyzeToolbar(
+                    state = state,
+                    onPick = onPick,
+                    onCamera = onCamera,
+                    onSamples = onSamples,
+                    onModel = onModel,
+                    tools = true,
+                    onTools = {},
+                    compact = true,
+                )
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("영역", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    listOf("자동", "전기", "배관", "로직").forEachIndexed { i, label ->
+                        val sel = if (i == 0) state.domainHint == null else state.domainHint == i - 1
+                        SegChip(label, sel, {
+                            state.domainHint = if (i == 0) null else i - 1
+                            state.reanalyze()
+                        }, fontSize = 10.sp)
+                    }
+                    TextButton(onClick = onAdd, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
+                        Text("+ 노드", fontSize = 10.sp)
+                    }
+                }
+                VisionStrip(state)
+                if (state.view == 2) FlowControls(state, compact = true)
+                if (pendingConnect != null) {
+                    Text(
+                        "'${pendingConnect.label}' 에서 이을 노드를 누르세요",
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.secondary,
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                state.analysis?.let { a -> SummaryStrip(a) }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 4.dp)) {
+                    Button(
+                        onClick = { note = state.savePng() },
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    ) { Text("PNG 저장", fontSize = 11.sp) }
+                    OutlinedButton(
+                        onClick = { note = state.shareSvg() },
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    ) { Text("SVG", fontSize = 11.sp) }
+                    OutlinedButton(
+                        onClick = onModel,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    ) { Text("AI 모델", fontSize = 11.sp) }
+                }
+                FlowControls(state, compact = true)
+                Spacer(Modifier.height(4.dp))
+                state.analysis?.let { a -> SummaryStrip(a) }
+            }
+            if (note.isNotEmpty()) {
+                Text(note, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp))
+            }
+            Spacer(Modifier.height(6.dp))
+            Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(8.dp)) {
+                Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (state.busy) {
+                        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text(state.status, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3)
+                }
+            }
+        }
+        Box(
+            Modifier
+                .weight(2f)
+                .fillMaxHeight()
+                .padding(start = 4.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+        ) {
+            if (state.tab == 0) {
+                AnalyzeCanvas(state, onSelect, pendingConnect, onConnectTarget)
+            } else if (state.redrawBitmap != null) {
+                RedrawCanvas(state, Modifier.fillMaxSize())
+            } else {
+                Box(
+                    Modifier.fillMaxSize().background(Color(0xFFEFF2F7), RoundedCornerShape(12.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("분석을 마치면 여기에 깨끗한 재작도가 나옵니다", color = Color(0xFF667085), fontSize = 13.sp)
+                }
+            }
+        }
+    }
+}
+
+/** 4개 기본 샘플 — 상단 메뉴를 어지럽히지 않고 한 창에서 고른다. */
+@Composable
+internal fun SampleDialog(onDismiss: () -> Unit, onPick: (Int) -> Unit) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface) {
+            SamplePanel(onDismiss, onPick)
+        }
+    }
+}
+
+/** 샘플 창의 내용 (시험에서 그대로 그려 본다). */
+@Composable
+internal fun SamplePanel(onDismiss: () -> Unit, onPick: (Int) -> Unit) {
+            Column(Modifier.padding(16.dp).width(300.dp)) {
+                Text("샘플 계통도", style = MaterialTheme.typography.titleMedium, fontSize = 15.sp)
+                Text("엔진에 들어 있는 4종 — 누르면 바로 읽습니다", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                listOf(
+                    Triple("① 전기 수배전", "DS · PF · CB · CT · L1/L2/L3", 0),
+                    Triple("② 설비·배관 P&ID", "펌프 · 밸브 · 탱크 · 열교환기", 1),
+                    Triple("③ 제품·로직 블록도", "입력 · 처리 · 판단 · 출력", 2),
+                    Triple("④ 공조설비", "냉동기 · 공조기 · 팬 · 덕트", 3),
+                ).forEach { (title, sub, idx) ->
+                    Surface(
+                        onClick = { onPick(idx) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                    ) {
+                        Column(Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                            Text(title, fontSize = 13.sp)
+                            Text(sub, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text("닫기", fontSize = 12.sp) }
+    }
+}
+
+/** 모델 · 2단계 판독 창. 런타임이 없는 빌드에서는 그 사실을 먼저 말한다. */
+@Composable
+internal fun ModelDialog(state: AppState, onDismiss: () -> Unit) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
+            ModelPanel(state, onDismiss)
+        }
+    }
+}
+
+/** 모델 창의 내용 (시험에서 그대로 그려 본다). */
+@Composable
+internal fun ModelPanel(state: AppState, onDismiss: () -> Unit) {
+    var paste by remember { mutableStateOf(state.visionText ?: "") }
+    val ms = state.modelState
+    val dl = state.download
+            Column(
+                Modifier
+                    .padding(16.dp)
+                    .width(330.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Text("Qwen3.5-4B 비전 판독", style = MaterialTheme.typography.titleMedium, fontSize = 15.sp)
+                Spacer(Modifier.height(6.dp))
+
+                // ── 런타임 상태를 정직하게 ──
+                Surface(
+                    color = if (state.vlmAvailable) Color(0xFFE3F6EC) else Color(0xFFFFF4E5),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.padding(10.dp)) {
+                        Text(
+                            if (state.vlmAvailable) "4B 온디바이스 런타임: 있음" else "4B 온디바이스 런타임: 이 빌드에는 미포함",
+                            fontSize = 12.sp,
+                            color = if (state.vlmAvailable) Color(0xFF146C43) else Color(0xFF8A4B00),
+                        )
+                        Text(
+                            if (state.vlmAvailable) {
+                                "내려받은 모델로 사진을 직접 읽습니다 (CPU · 0 토큰)."
+                            } else {
+                                "모델 파일은 지금도 내려받아 검증해 둘 수 있습니다. " +
+                                    "판독은 아래에 JSON 을 붙여넣거나, mistral.rs 런타임을 넣어 다시 빌드한 APK 에서 켜집니다 (vlm/README.md)."
+                            },
+                            fontSize = 10.sp,
+                            color = if (state.vlmAvailable) Color(0xFF146C43) else Color(0xFF8A4B00),
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Text("모델 파일 (공개 · 로그인 불필요)", fontSize = 12.sp)
+                val files = ms?.files ?: emptyList()
+                if (files.isEmpty()) {
+                    Text("계획을 읽지 못했습니다", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                files.forEach { f ->
+                    Column(Modifier.padding(vertical = 3.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(f.name, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                            Text(
+                                "${f.have / (1 shl 20)} / ${f.expected / (1 shl 20)}MB · ${f.pct.toInt()}%",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.height(3.dp))
+                        androidx.compose.foundation.layout.Box(
+                            Modifier.fillMaxWidth().height(6.dp).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(3.dp)),
+                        ) {
+                            androidx.compose.foundation.layout.Box(
+                                Modifier
+                                    .fillMaxWidth((f.pct / 100f).coerceIn(0f, 1f))
+                                    .height(6.dp)
+                                    .background(
+                                        if (f.status == "complete") Color(0xFF2E9E6B) else MaterialTheme.colorScheme.primary,
+                                        RoundedCornerShape(3.dp),
+                                    ),
+                            )
+                        }
+                        Text(
+                            when (f.status) {
+                                "complete" -> "다 받음" + if (f.arch.isNotEmpty()) " · GGUF $${f.arch}" else ""
+                                "partial" -> "일부 받음 (이어받기 가능)"
+                                "extra" -> "크기보다 큼 — 다시 받아야 합니다"
+                                else -> "아직 없음"
+                            },
+                            fontSize = 9.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (dl != null && dl.running) {
+                    Spacer(Modifier.height(4.dp))
+                    Text("${dl.message} · ${dl.pct.toInt()}%", fontSize = 10.sp, color = MaterialTheme.colorScheme.primary)
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (dl?.running == true) {
+                        OutlinedButton(onClick = { state.cancelModelDownload() }, shape = RoundedCornerShape(9.dp)) {
+                            Text("취소", fontSize = 11.sp)
+                        }
+                    } else {
+                        Button(onClick = { state.startModelDownload() }, shape = RoundedCornerShape(9.dp)) {
+                            Text(if (ms?.complete == true) "다시 확인" else "내려받기 (3.2GB)", fontSize = 11.sp)
+                        }
+                    }
+                    OutlinedButton(onClick = { state.deleteModel() }, shape = RoundedCornerShape(9.dp)) {
+                        Text("파일 지우기", fontSize = 11.sp)
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                Divider()
+                Spacer(Modifier.height(8.dp))
+                Text("2단계 판독 JSON", fontSize = 12.sp)
+                Text(
+                    "모델이 읽은 부품·흐름 JSON 을 붙여넣으면 1단계가 따라간 선 위에 이름과 방향을 앉힙니다.",
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = paste,
+                    onValueChange = { paste = it },
+                    modifier = Modifier.fillMaxWidth().height(110.dp),
+                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 10.sp),
+                    placeholder = { Text("{\"components\":[…],\"flows\":[…]}", fontSize = 10.sp) },
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Button(
+                        onClick = {
+                            state.applyVision(paste)
+                            onDismiss()
+                        },
+                        shape = RoundedCornerShape(9.dp),
+                    ) { Text("판독 앉히기", fontSize = 11.sp) }
+                    if (state.vlmAvailable) {
+                        OutlinedButton(
+                            onClick = {
+                                state.runOnDeviceVision()
+                                onDismiss()
+                            },
+                            shape = RoundedCornerShape(9.dp),
+                        ) { Text("지금 4B로 읽기", fontSize = 11.sp) }
+                    }
+                    if (state.visionText != null) {
+                        TextButton(onClick = { state.clearVision() }) { Text("끄기", fontSize = 11.sp) }
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text("닫기", fontSize = 12.sp) }
     }
 }

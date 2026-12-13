@@ -6,7 +6,7 @@ use std::os::raw::c_char;
 
 #[no_mangle]
 pub extern "C" fn dg_version() -> i32 {
-    10102
+    20000
 }
 
 unsafe fn cstr<'a>(p: *const c_char) -> &'a str {
@@ -58,6 +58,59 @@ pub extern "C" fn dg_analyze(
         Some(a) => leak(crate::analysis_json(&a).into_bytes(), out_len),
         None => leak(b"{\"ok\":false,\"error\":\"analysis failed\"}".to_vec(), out_len),
     }
+}
+
+/// v2.0.0 — 1단계 + 2단계(비전 판독 JSON) 한 번에 → JSON (UTF-8).
+#[no_mangle]
+pub extern "C" fn dg_analyze_vision(
+    rgba: *const u8,
+    w: i32,
+    h: i32,
+    learn: *const c_char,
+    edits: *const c_char,
+    vision: *const c_char,
+    out_len: *mut i32,
+) -> *mut u8 {
+    let Some((buf, ww, hh)) = parse_rgba(rgba, w, h) else {
+        return leak(b"{\"ok\":false,\"error\":\"bad image\"}".to_vec(), out_len);
+    };
+    let path = unsafe { cstr(learn) };
+    let edits = unsafe { cstr(edits) };
+    let vision = unsafe { cstr(vision) };
+    match crate::run_analysis_vision(&buf, ww, hh, path, edits, vision) {
+        Some(a) => leak(crate::analysis_json(&a).into_bytes(), out_len),
+        None => leak(b"{\"ok\":false,\"error\":\"analysis failed\"}".to_vec(), out_len),
+    }
+}
+
+/// 비전 모델에게 보낼 판독 지시문 (사진 크기를 넣어 만든다).
+#[no_mangle]
+pub extern "C" fn dg_vision_prompt(w: i32, h: i32, out_len: *mut i32) -> *mut u8 {
+    let w = w.max(1) as usize;
+    let h = h.max(1) as usize;
+    leak(crate::vision::prompt(w, h).into_bytes(), out_len)
+}
+
+/// 모델 내려받기 계획(주소·크기·이어받을 위치) → JSON.
+#[no_mangle]
+pub extern "C" fn dg_model_plan(dir: *const c_char, out_len: *mut i32) -> *mut u8 {
+    let dir = unsafe { cstr(dir) };
+    leak(crate::model_dl::plan_json(dir).into_bytes(), out_len)
+}
+
+/// 지금까지 받은 양과 상태 → JSON.
+#[no_mangle]
+pub extern "C" fn dg_model_state(dir: *const c_char, out_len: *mut i32) -> *mut u8 {
+    let dir = unsafe { cstr(dir) };
+    leak(crate::model_dl::state_json(dir).into_bytes(), out_len)
+}
+
+/// 파일 하나 최종 검증(크기·SHA-256·GGUF 머리) → JSON.
+#[no_mangle]
+pub extern "C" fn dg_model_verify(dir: *const c_char, name: *const c_char, out_len: *mut i32) -> *mut u8 {
+    let dir = unsafe { cstr(dir) };
+    let name = unsafe { cstr(name) };
+    leak(crate::model_dl::verify_json(dir, name).into_bytes(), out_len)
 }
 
 /// Transparent-background cutout at the same size → RGBA bytes.

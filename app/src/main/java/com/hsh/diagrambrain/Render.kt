@@ -230,6 +230,7 @@ object OverlayPainter {
         traceLayer: Bitmap? = null,
         selectedLine: DiagLine? = null,
         lineReversed: Boolean = false,
+        vision: VisionInfo? = null,
     ) {
         val highlight = selected?.loop ?: -1
         // ── 종이에서 따라간 선 (정적 레이어 — 한 번 그려 둔 비트맵) ──
@@ -274,7 +275,11 @@ object OverlayPainter {
         val fill = Paint(Paint.ANTI_ALIAS_FLAG)
         val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.typeface(true) }
+        // 이름표가 서로 겹치지 않게 — 놓인 자리를 기억하고 빈 자리를 고른다
+        val placed = ArrayList<RectF>(a.nodes.size)
         for (n in a.nodes) {
+            // 2단계 판독이 켜져 있으면: 모델이 확인하지 않은 상자는 그리지 않는다(과검출 억제)
+            if (vision != null && n.vis != 1) continue
             val c = roleColor(n.role)
             val on = highlight < 0 || n.loop == highlight
             val r = RectF(n.x.toFloat(), n.y.toFloat(), n.x + n.w.toFloat(), n.y + n.h.toFloat())
@@ -291,16 +296,94 @@ object OverlayPainter {
             tp.color = Color.rgb(20, 26, 38)
             tp.textAlign = Paint.Align.LEFT
             val tw = tp.measureText(label)
-            val labelY = if (n.y > size + 10f) n.y - 6f else n.y + size + 4f
-            val pillLeft = n.x
-            val pillTop = labelY - size
+            // 후보 자리: 위 → 아래 → 오른쪽 → 왼쪽 (상자·다른 이름표와 겹치지 않는 첫 자리)
+            val nx = n.x.toFloat()
+            val ny = n.y.toFloat()
+            val nw = n.w.toFloat()
+            val nh = n.h.toFloat()
+            val cands = ArrayList<FloatArray>(4)
+            if (ny > size + 10f) cands.add(floatArrayOf(nx, ny - 6f))
+            cands.add(floatArrayOf(nx, ny + nh + size + 2f))
+            cands.add(floatArrayOf(nx + nw + 4f, ny + size))
+            cands.add(floatArrayOf(nx - tw - 8f, ny + size))
+            var pillLeft = nx
+            var labelY = if (ny > size + 10f) ny - 6f else ny + size + 4f
+            for (cd in cands) {
+                val r = RectF(cd[0] - 4f, cd[1] - size - 2f, cd[0] + tw + 10f, cd[1] + 5f)
+                if (placed.any { RectF.intersects(it, r) }) continue
+                pillLeft = cd[0]
+                labelY = cd[1]
+                placed.add(r)
+                break
+            }
+            if (placed.none { it.contains(pillLeft, labelY) }) {
+                placed.add(RectF(pillLeft - 4f, labelY - size - 2f, pillLeft + tw + 10f, labelY + 5f))
+            }
             val pill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(236, 255, 255, 255) }
-            canvas.drawRoundRect(RectF(pillLeft - 4f, pillTop - 3f, pillLeft + tw + 10f, labelY + 5f), 3f, 3f, pill)
+            canvas.drawRoundRect(RectF(pillLeft - 4f, labelY - size - 2f, pillLeft + tw + 10f, labelY + 5f), 3f, 3f, pill)
             // 계통 색 점
             val lc = loopColor(a, n.loop)
             val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = lc }
             canvas.drawCircle(pillLeft - 1f, labelY - size * 0.35f, size * 0.16f, dot)
             canvas.drawText(label, pillLeft + 2f, labelY, tp)
+        }
+        // ── 2단계 판독: 선 위의 흐름 방향 + 맞지 않은 이름표 ──
+        if (vision != null) {
+            drawVision(canvas, a, vision)
+        }
+    }
+
+    /**
+     * 2단계(비전) 판독을 원본 위에 그린다.
+     *  · 흐름이 앉은 선 위에 매체 색 화살표 (방향 = from → to)
+     *  · 1단계 상자에 맞지 않은 이름표는 점선 사각형 + 이름표
+     */
+    fun drawVision(canvas: Canvas, a: Analysis, v: VisionInfo) {
+        val arrowColor = Color.rgb(0, 122, 148)
+        for (l in v.links) {
+            if (l.line < 0 || l.line >= a.lines.size) continue
+            val line = a.lines[l.line]
+            if (line.pts.size < 2) continue
+            val pts = if (l.reversed) line.pts.reversed() else line.pts
+            val lens = Polyline.lengths(pts)
+            val total = lens[lens.size - 1]
+            if (total <= 1f) continue
+            // 이 선이 어느 흐름인지 옅게 입혀 두고, 화살표 세 개를 0.3 · 0.55 · 0.8 지점에
+            val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+                strokeWidth = (line.width.coerceAtLeast(1f) + 2.2f)
+                color = Color.argb(90, 0, 122, 148)
+            }
+            val path = Path()
+            path.moveTo(pts[0].first, pts[0].second)
+            for (i in 1 until pts.size) path.lineTo(pts[i].first, pts[i].second)
+            canvas.drawPath(path, glow)
+            listOf(0.30f, 0.55f, 0.80f).forEach { t ->
+                val at = Polyline.at(pts, lens, t) ?: return@forEach
+                drawArrow(canvas, at.first, at.second, at.third.first, at.third.second, 16f, arrowColor)
+            }
+        }
+        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.typeface(true) }
+        for (lb in v.labels) {
+            if (lb.matched || lb.text.isEmpty()) continue
+            val r = RectF(lb.x, lb.y, lb.x + lb.w.coerceAtLeast(8f), lb.y + lb.h.coerceAtLeast(8f))
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 1.6f
+                color = Color.argb(150, 0, 122, 148)
+                pathEffect = android.graphics.DashPathEffect(floatArrayOf(6f, 4f), 0f)
+            }
+            canvas.drawRect(r, p)
+            val size = (lb.h * 0.34f).coerceIn(10f, 18f)
+            tp.textSize = size
+            tp.color = Color.rgb(0, 90, 110)
+            tp.textAlign = Paint.Align.LEFT
+            val tw = tp.measureText(lb.text)
+            val pill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(235, 255, 255, 255) }
+            canvas.drawRoundRect(RectF(lb.x, lb.y - size - 2f, lb.x + tw + 10f, lb.y + 4f), 3f, 3f, pill)
+            canvas.drawText(lb.text, lb.x + 3f, lb.y, tp)
         }
     }
 

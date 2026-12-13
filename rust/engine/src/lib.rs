@@ -9,13 +9,16 @@ pub mod color;
 pub mod cutout;
 pub mod ffi;
 pub mod graph;
+pub mod json;
 pub mod lines;
+pub mod model_dl;
 pub mod loops;
 pub mod nn;
 pub mod png;
 pub mod raster;
 pub mod redraw;
 pub mod scale;
+pub mod vision;
 
 use brain::{Brain, Inference, CATS};
 use color::MEDIUMS;
@@ -41,6 +44,8 @@ pub struct Analysis {
     pub ms_trace: u128,
     pub ms_brain: u128,
     pub ms_redraw: u128,
+    /// v2.0.0 — 2단계(비전) 판독을 앉힌 결과. 없으면 None.
+    pub vis: Option<(vision::Applied, String)>,
 }
 
 pub fn analyze(img: &Image, learn_path: &str) -> Analysis {
@@ -106,6 +111,7 @@ pub fn analyze_edited(img: &Image, learn_path: &str, edits: &str) -> Analysis {
         ms_trace,
         ms_brain,
         ms_redraw,
+        vis: None,
     }
 }
 
@@ -296,7 +302,7 @@ pub fn analysis_json(a: &Analysis) -> String {
             o.push(',');
         }
         o.push_str(&format!(
-            "{{\"id\":{},\"x\":{},\"y\":{},\"w\":{},\"h\":{},\"kind\":\"{}\",\"label\":\"{}\",\"cat\":\"{}\",\"catKo\":\"{}\",\"role\":\"{}\",\"stage\":{},\"conf\":{:.3},\"gi\":{},\"go\":{},\"key\":\"{}\",\"hue\":{},\"color\":\"{}\",\"loop\":{}}}",
+            "{{\"id\":{},\"x\":{},\"y\":{},\"w\":{},\"h\":{},\"kind\":\"{}\",\"label\":\"{}\",\"cat\":\"{}\",\"catKo\":\"{}\",\"role\":\"{}\",\"stage\":{},\"conf\":{:.3},\"gi\":{},\"go\":{},\"key\":\"{}\",\"hue\":{},\"color\":\"{}\",\"loop\":{},\"vis\":{}}}",
             g.base,
             (g.x as f32 / s).round() as usize,
             (g.y as f32 / s).round() as usize,
@@ -314,7 +320,8 @@ pub fn analysis_json(a: &Analysis) -> String {
             json_escape(&brain::node_key(g, a.graph.w, a.graph.h)),
             g.hue,
             hex(g.stroke),
-            a.loops.node_loop[n.node]
+            a.loops.node_loop[n.node],
+            n.vis
         ));
     }
     o.push(']');
@@ -398,12 +405,102 @@ pub fn analysis_json(a: &Analysis) -> String {
         o.push_str("]}");
     }
     o.push_str("]}");
+    // ── v2.0.0 — 2단계(비전) 판독 결과 ──
+    match &a.vis {
+        Some((v, model)) => {
+            o.push_str(&format!(
+                ",\"vision\":{{\"active\":1,\"model\":\"{}\",\"matched\":{},\"extra\":{},\"flows\":{},\"flowsLost\":{},\"relabeled\":{},\"oob\":{},\"title\":\"{}\",\"labels\":[",
+                json_escape(model),
+                v.matched,
+                v.extra,
+                v.flows,
+                v.flows_lost,
+                v.relabeled,
+                v.out_of_bounds,
+                json_escape(&v.title)
+            ));
+            for (k, l) in v.labels.iter().enumerate() {
+                if k > 0 {
+                    o.push(',');
+                }
+                o.push_str(&format!(
+                    "{{\"t\":\"{}\",\"cat\":\"{}\",\"x\":{:.1},\"y\":{:.1},\"w\":{:.1},\"h\":{:.1},\"m\":{},\"conf\":{:.2}}}",
+                    json_escape(&l.text),
+                    json_escape(&l.cat),
+                    l.x,
+                    l.y,
+                    l.w,
+                    l.h,
+                    if l.matched { 1 } else { 0 },
+                    l.conf
+                ));
+            }
+            o.push_str("],\"links\":[");
+            for (k, l) in v.links.iter().enumerate() {
+                if k > 0 {
+                    o.push(',');
+                }
+                o.push_str(&format!(
+                    "{{\"from\":\"{}\",\"to\":\"{}\",\"medium\":\"{}\",\"ax\":{:.1},\"ay\":{:.1},\"bx\":{:.1},\"by\":{:.1},\"line\":{},\"rev\":{},\"conf\":{:.2}}}",
+                    json_escape(&l.from),
+                    json_escape(&l.to),
+                    json_escape(&l.medium),
+                    l.ax,
+                    l.ay,
+                    l.bx,
+                    l.by,
+                    l.line,
+                    if l.reversed { 1 } else { 0 },
+                    l.conf
+                ));
+            }
+            o.push_str("]}");
+        }
+        None => o.push_str(",\"vision\":{\"active\":0}"),
+    }
     o.push_str(&format!(
         ",\"ms\":{{\"cutout\":{},\"graph\":{},\"trace\":{},\"brain\":{},\"redraw\":{}}}",
         a.ms_cutout, a.ms_graph, a.ms_trace, a.ms_brain, a.ms_redraw
     ));
     o.push('}');
     o
+}
+
+/// v2.0.0 — 2단계: 1단계가 따라간 선 위에 비전 판독(JSON)을 앉힌다.
+///
+/// 판독이 깨졌으면 1단계 결과 그대로 돌려준다(앱은 조용히 1단계만 보여 준다).
+pub fn analyze_with_vision(img: &Image, learn_path: &str, edits: &str, vision_text: &str) -> Analysis {
+    let mut a = analyze_edited(img, learn_path, edits);
+    let Some(reply) = vision::parse(vision_text) else {
+        return a;
+    };
+    let applied = vision::apply(&mut a.graph, &mut a.inf, &a.trace, &reply);
+    // 이름·종류가 바뀌었으니 재작도도 다시 (비전이 읽은 진짜 이름으로)
+    a.redraw = redraw::redraw(&a.graph, &a.inf, &a.loops);
+    let model = a
+        .vis
+        .as_ref()
+        .map(|(_, m)| m.clone())
+        .unwrap_or_default();
+    let model = if model.is_empty() { vision_model_name(vision_text) } else { model };
+    a.vis = Some((applied, model));
+    a
+}
+
+/// 판독 답에서 모델 이름을 꺼낸다(없으면 기본값).
+pub fn vision_model_name(text: &str) -> String {
+    if let Some(cut) = json::extract_object(text) {
+        if let Some(v) = json::parse(cut) {
+            for k in ["model", "model_name", "모델"] {
+                if let Some(s) = v.get(k).and_then(|x| x.as_str()) {
+                    if !s.trim().is_empty() {
+                        return s.trim().to_string();
+                    }
+                }
+            }
+        }
+    }
+    "Qwen3.5-4B".to_string()
 }
 
 pub fn analysis_svg(a: &Analysis) -> String {
@@ -596,6 +693,19 @@ pub fn run_analysis(rgba: &[u8], w: usize, h: usize, learn_path: &str) -> Option
 pub fn run_analysis_edited(rgba: &[u8], w: usize, h: usize, learn_path: &str, edits: &str) -> Option<Analysis> {
     let img = rgba_to_image(rgba, w, h)?;
     Some(analyze_edited(&img, learn_path, edits))
+}
+
+/// v2.0.0 — 2단계 판독까지 한 번에 (앱이 모델 답을 들고 올 때).
+pub fn run_analysis_vision(
+    rgba: &[u8],
+    w: usize,
+    h: usize,
+    learn_path: &str,
+    edits: &str,
+    vision_text: &str,
+) -> Option<Analysis> {
+    let img = rgba_to_image(rgba, w, h)?;
+    Some(analyze_with_vision(&img, learn_path, edits, vision_text))
 }
 
 /// 누끼 보기용 — 화면 비트맵과 같은 크기(원본 픽셀)로 돌려준다.

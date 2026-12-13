@@ -298,6 +298,110 @@ class PreviewTest {
         }
     }
 
+
+    /* ── v2.0.0 ─────────────────────────────────────────────────────── */
+
+    /** 가로 화면 1:2 — 왼쪽 1/3 조작, 오른쪽 2/3 에 세로 끝까지 도면 */
+    @Test
+    @Config(sdk = [34], qualifiers = "ko-rKR-w914dp-h411dp-land-xhdpi")
+    fun landscapeSplitScreen() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val state = AppState(app)
+        state.init()
+        state.loadSample(0)
+        waitFor(state, 60000)
+        state.view = 2
+        state.phase = 0.35f
+        val (left, right) = LayoutMath.landscapeSplit(914f)
+        println("LANDSCAPE left=${left.toInt()}dp right=${right.toInt()}dp")
+        assertEquals("왼쪽은 1/3 이어야 합니다", 304, left.toInt())
+        assertEquals("오른쪽은 2/3 이어야 합니다", 609, right.toInt())
+        assertTrue("오른쪽이 왼쪽의 두 배여야 합니다", right >= left * 1.99f)
+        render("diagrams-v200-landscape.png") {
+            DiagramTheme { DiagramApp(state) }
+        }
+    }
+
+    /** 2단계(비전) 판독을 앉힌 화면 — 실제 부품 이름·흐름 화살표 */
+    @Test
+    fun visionOverlayScreen() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val state = AppState(app)
+        state.init()
+        state.loadSample(0)
+        waitFor(state, 60000)
+        val a0 = state.analysis ?: error("샘플 분석 실패")
+        val s = a0.scale.coerceAtLeast(1).toFloat()
+        // 1단계가 찾은 상자 자리에 이름을 붙인 판독 답 (모델이 낸 것과 같은 모양)
+        val names = listOf("DS" to "source", "TR-1" to "transformer", "CB1" to "breaker", "L1" to "busbar", "M1" to "motor")
+        // 노드 id → 이름 (흐름을 실제로 이어진 두 부품 사이에 놓기 위해)
+        val nameById = HashMap<Int, String>()
+        val comps = a0.nodes.take(5).mapIndexed { i, n ->
+            val (label, kind) = names[i % names.size]
+            nameById[n.id] = label
+            """{"label":"$label","kind":"$kind","bbox":[${(n.x)},${(n.y)},${n.w.coerceAtLeast(2)},${n.h.coerceAtLeast(2)}],"conf":0.9}"""
+        }
+        // 1단계가 이어 놓은 두 상자 중 이름이 붙은 것을 골라 흐름을 만든다
+        val e0 = a0.edges.firstOrNull { nameById.containsKey(it.a) && nameById.containsKey(it.b) }
+        val flow = if (e0 != null) {
+            """{"from":"${nameById[e0.a]}","to":"${nameById[e0.b]}","medium":"power","conf":0.9}"""
+        } else ""
+        val json = """{"model":"Qwen3.5-4B","title":"수배전 계통도","components":[${comps.joinToString(",")}],"flows":[$flow]}"""
+        state.applyVision(json)
+        waitFor(state, 90000)
+        val v = state.vision ?: error("2단계 판독이 앉지 않았습니다")
+        println("VISION matched=${v.matched} extra=${v.extra} flows=${v.flows} labels=${v.labels.size} links=${v.links.size}")
+        println("VISION links=${v.links.map { "${it.from}->${it.to} line=${it.line} rev=${it.reversed}" }}")
+        println("VISION headline=${v.headline()}")
+        println("VISION edges=${a0.edges.take(8).map { "${it.a}->${it.b}" }} names=${nameById}")
+        assertTrue("부품이 상자에 앉지 않았습니다: ${v.matched}", v.matched >= 3)
+        assertTrue("비전이 확인한 노드가 없습니다", state.analysis!!.nodes.any { it.vis == 1 })
+        assertTrue("실제 이름이 노드에 없습니다: ${state.analysis!!.nodes.map { it.label }}",
+            state.analysis!!.nodes.any { it.label == "DS" })
+        state.view = 2
+        state.phase = 0.4f
+        render("diagrams-v200-vision.png") {
+            DiagramTheme { DiagramApp(state) }
+        }
+        // 끄면 1단계로 돌아간다
+        state.clearVision()
+        waitFor(state, 90000)
+        assertTrue("판독을 껐는데 남아 있습니다", state.vision == null)
+    }
+
+    /** 모델 창 — 런타임 없는 빌드에서도 내려받기·검증·JSON 붙여넣기가 보인다 */
+    @Test
+    fun modelDialogScreen() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val state = AppState(app)
+        state.init()
+        state.refreshModelState()
+        println("MODEL runtime=${state.vlmAvailable} state=${state.modelState}")
+        assertTrue("모델 계획이 비었습니다", state.modelPlan != null || state.modelState != null)
+        render("diagrams-v200-model.png") {
+            DiagramTheme {
+                androidx.compose.material3.Surface(color = androidx.compose.ui.graphics.Color(0xFFF2F4F8)) {
+                    ModelPanel(state, onDismiss = {})
+                }
+            }
+        }
+    }
+
+    /** 샘플 창 — 상단 메뉴 대신 한 창에서 4종을 고른다 */
+    @Test
+    fun sampleDialogScreen() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val state = AppState(app)
+        state.init()
+        render("diagrams-v200-samples.png") {
+            DiagramTheme {
+                androidx.compose.material3.Surface(color = androidx.compose.ui.graphics.Color(0xFFF2F4F8)) {
+                    SamplePanel(onDismiss = {}, onPick = {})
+                }
+            }
+        }
+    }
+
     private fun waitFor(state: AppState, timeoutMs: Long = 25000) {
         val end = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < end) {

@@ -20,6 +20,31 @@ object NativeBrain {
     external fun redrawSvg(rgba: ByteArray, w: Int, h: Int, learnPath: String, edits: String): ByteArray
     external fun sample(idx: Int): String
     external fun learn(path: String, line: String): Boolean
+
+    // ── v2.0.0: 2단계(비전) 판독 · 모델 내려받기 ──
+    external fun analyzeVision(rgba: ByteArray, w: Int, h: Int, learnPath: String, edits: String, vision: String): String
+    external fun visionPrompt(w: Int, h: Int): String
+    external fun modelPlan(dir: String): String
+    external fun modelState(dir: String): String
+    external fun modelVerify(dir: String, name: String): String
+}
+
+/**
+ * 4B 온디바이스 런타임(선택). 이 빌드에는 .so 가 없다 — vlm/README.md.
+ * 있으면 앱이 사진을 직접 판독하고, 없으면 "런타임 없음"을 정직하게 알린다.
+ */
+object NativeVlm {
+    val available: Boolean = try {
+        System.loadLibrary("diagramvlm")
+        true
+    } catch (t: Throwable) {
+        false
+    }
+
+    external fun version(): Int
+    external fun load(dir: String): Int
+    external fun state(): String
+    external fun ask(rgba: ByteArray, w: Int, h: Int, prompt: String): String
 }
 
 data class DiagNode(
@@ -41,6 +66,8 @@ data class DiagNode(
     val hue: Int = 7,
     val color: String = "3c4658",
     val loop: Int = 0,
+    /** v2.0.0 — 비전이 확인한 부품이면 1 (판독이 켜져 있을 때 0 은 숨긴다) */
+    val vis: Int = 0,
 )
 
 data class DiagEdge(
@@ -116,6 +143,8 @@ data class Analysis(
     val linePrecisionPct: Float = 0f,
     val tracePasses: Int = 0,
     val lineInk: Int = 0,
+    // ── v2.0.0: 2단계(비전) 판독 ──
+    val vision: VisionInfo? = null,
 )
 
 object AnalysisParser {
@@ -146,6 +175,7 @@ object AnalysisParser {
                     hue = n.optInt("hue", 7),
                     color = n.optString("color", "3c4658"),
                     loop = n.optInt("loop", 0),
+                    vis = n.optInt("vis", 0),
                 )
             )
         }
@@ -265,6 +295,7 @@ object AnalysisParser {
             linePrecisionPct = lo.optDouble("precisionPct", 0.0).toFloat(),
             tracePasses = lo.optInt("passes", 0),
             lineInk = lo.optInt("ink", 0),
+            vision = VisionParser.parse(o),
         )
     }
 

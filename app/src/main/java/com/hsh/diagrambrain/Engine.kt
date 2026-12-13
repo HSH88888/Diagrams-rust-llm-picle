@@ -50,6 +50,21 @@ class AppState(private val context: Context) {
     var fullscreen by mutableStateOf<FullscreenTarget?>(null)
     val redrawScale = 1.35f
 
+    // ── v2.0.0: 2단계(비전) 판독 + 모델 내려받기 ──
+    /** 판독 JSON — 있으면 다음 분석부터 2단계가 켜진다 */
+    var visionText by mutableStateOf<String?>(null)
+    /** 마지막 분석의 비전 요약(없으면 null) */
+    var vision by mutableStateOf<VisionInfo?>(null)
+    /** 4B 온디바이스 런타임이 이 빌드에 있는가 */
+    val vlmAvailable: Boolean = NativeVlm.available
+    var vlmLoaded by mutableStateOf(false)
+    var vlmBusy by mutableStateOf(false)
+    val modelDir: String = File(context.filesDir, "models").absolutePath
+    var modelState by mutableStateOf<ModelState?>(null)
+    var modelPlan by mutableStateOf<ModelPlan?>(null)
+    var download by mutableStateOf<DownloadProgress?>(null)
+    private var downloader: ModelDownloader? = null
+
     private var rgba: ByteArray? = null
     private var srcW = 0
     private var srcH = 0
@@ -58,6 +73,115 @@ class AppState(private val context: Context) {
 
     fun init() {
         learnCount = runCatching { File(learnPath).readLines().count { it.isNotBlank() } }.getOrDefault(0)
+        refreshModelState()
+    }
+
+    /* ── v2.0.0: 모델 · 2단계 판독 ───────────────────────────────── */
+
+    fun refreshModelState() {
+        modelState = runCatching { ModelState.parse(NativeBrain.modelState(modelDir)) }.getOrNull()
+        if (modelPlan == null) modelPlan = runCatching { ModelPlan.parse(NativeBrain.modelPlan(modelDir)) }.getOrNull()
+    }
+
+    /** 공개 HF 주소에서 두 파일을 받는다(이어받기·취소 가능). */
+    fun startModelDownload() {
+        if (downloader?.running == true) return
+        File(modelDir).mkdirs()
+        val plan = runCatching { ModelPlan.parse(NativeBrain.modelPlan(modelDir)) }.getOrNull()
+        if (plan == null) {
+            status = "내려받기 계획을 만들지 못했습니다"
+            return
+        }
+        modelPlan = plan
+        status = "Qwen3.5-4B 내려받기 시작 (${plan.total / (1 shl 20)}MB)"
+        val d = ModelDownloader(
+            modelDir,
+            onProgress = { p -> post { download = p; status = "${p.message} · ${p.pct.toInt()}%" } },
+            onDone = { msg ->
+                post {
+                    download = (download ?: DownloadProgress(false, "", 0, 0, "")).copy(running = false, message = msg)
+                    status = msg
+                    refreshModelState()
+                }
+            },
+        )
+        downloader = d
+        d.start(plan)
+    }
+
+    fun cancelModelDownload() {
+        downloader?.cancel()
+        status = "취소 중…"
+    }
+
+    fun deleteModel() {
+        runCatching { File(modelDir).listFiles()?.forEach { it.delete() } }
+        refreshModelState()
+        status = "모델 파일을 지웠습니다"
+    }
+
+    /** 판독 JSON 을 앉힌다(모델 런타임이 없어도 된다). */
+    fun applyVision(json: String) {
+        val trimmed = json.trim()
+        if (trimmed.isEmpty()) {
+            status = "판독 JSON 이 비어 있습니다"
+            return
+        }
+        visionText = trimmed
+        status = "2단계(비전) 판독을 앉히는 중…"
+        reanalyze()
+    }
+
+    fun clearVision() {
+        visionText = null
+        vision = null
+        status = "2단계 판독을 껐습니다 (1단계만)"
+        if (rgba != null) reanalyze()
+    }
+
+    /**
+     * 온디바이스 4B 판독 — 런타임과 모델이 모두 있을 때만.
+     * 사진 → 지시문 → 모델 답(JSON) → 2단계 앉히기.
+     */
+    fun runOnDeviceVision() {
+        val buf = rgba ?: run { status = "먼저 도면을 불러오세요"; return }
+        if (!vlmAvailable) {
+            status = "이 빌드에는 4B 온디바이스 런타임이 없습니다 (vlm/README.md)"
+            return
+        }
+        if (modelState?.complete != true) {
+            status = "먼저 모델을 내려받으세요"
+            return
+        }
+        if (vlmBusy) return
+        vlmBusy = true
+        status = "Qwen3.5-4B 가 도면을 읽는 중… (CPU · 처음엔 1~2분)"
+        Thread {
+            if (!vlmLoaded) {
+                val rc = runCatching { NativeVlm.load(modelDir) }.getOrDefault(-9)
+                if (rc != 0) {
+                    post {
+                        vlmBusy = false
+                        status = "모델을 올리지 못했습니다 (메모리 부족?) · 코드 $rc"
+                    }
+                    return@Thread
+                }
+                vlmLoaded = true
+            }
+            val prompt = NativeBrain.visionPrompt(srcW, srcH)
+            val answer = runCatching { NativeVlm.ask(buf, srcW, srcH, prompt) }.getOrNull()
+            post {
+                vlmBusy = false
+                if (answer.isNullOrBlank()) {
+                    status = "모델이 답하지 못했습니다 (사진이 너무 크거나 메모리 부족)"
+                } else if (answer.trimStart().startsWith("{\"error\"")) {
+                    status = "모델 오류: $answer"
+                } else {
+                    visionText = answer
+                    reanalyze()
+                }
+            }
+        }.start()
     }
 
     /* ── 입력 ─────────────────────────────────────────────────────── */
@@ -121,7 +245,12 @@ class AppState(private val context: Context) {
         }
         Thread {
             val t0 = System.currentTimeMillis()
-            val json = NativeBrain.analyze(buf, srcW, srcH, learnPath, editText)
+            val vt = visionText
+            val json = if (vt != null) {
+                NativeBrain.analyzeVision(buf, srcW, srcH, learnPath, editText, vt)
+            } else {
+                NativeBrain.analyze(buf, srcW, srcH, learnPath, editText)
+            }
             val parsed = AnalysisParser.parse(json)
             val cutBytes = NativeBrain.cutout(buf, srcW, srcH)
             val cutBmp = rgbaToBitmap(cutBytes, srcW, srcH)
@@ -132,12 +261,15 @@ class AppState(private val context: Context) {
             val ms = System.currentTimeMillis() - t0
             post {
                 analysis = parsed
+                vision = parsed?.vision
                 cutout = cutBmp
                 redrawBitmap = redraw
                 traceLayer = traceImg
                 busy = false
                 status = if (parsed == null) {
                     "분석하지 못했습니다"
+                } else if (parsed.vision != null) {
+                    "${parsed.vision.headline()} · 선 일치 ${oneDecimal(parsed.lineMatchPct)}% · ${ms}ms"
                 } else {
                     "${parsed.domainKo} · 노드 ${parsed.nodes.size}개 · 연결 ${parsed.edges.size}개 · 계통 ${parsed.loops.size}개 · " +
                         "선 일치 ${oneDecimal(parsed.lineMatchPct)}% (${parsed.tracePasses}차 검증) · ${ms}ms"

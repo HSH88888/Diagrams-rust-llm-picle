@@ -1,8 +1,10 @@
-# 🧠 Rust LLM Diagram Brain 1.1.2
+# 🧠 Rust LLM Diagram Brain 2.0.0
 
 **순수 Rust(std만, 외부 크레이트 0개)로 읽는 계통도 뇌** — 사진을 넣으면 선을 눅여(누끼)
 상자·기호·**배관 폴리라인**을 뽑고, **진짜 Transformer Encoder**(학습된 25,785개 가중치)가
 부품 종류·흐름 방향·매체를 판단해 **계통 색으로 흐르는 애니메이션**과 깨끗한 재작도를 그립니다.
+2.0.0 은 여기에 **2단계(비전 판독)** 를 더했습니다 — 판독 JSON 이 오면 실제 이름(DS·CB·L1·펌프…)과
+흐름 방향을 **1단계가 따라간 선 위에** 앉히고, 확인되지 않은 과검출 상자는 숨깁니다.
 사람이 이름·종류·방향을 고치면 그 자리에서 뇌가 배워(`brain_learn.txt`) 다시 순위를 바꿉니다.
 
 ```
@@ -12,9 +14,51 @@
 
 ## 받기
 
-- **APK**: `diagrams-rust-llm-picle-1.1.2.apk` (arm64-v8a, 서명됨) — 채팅으로 받아 폰에 설치
-- **미리보기**: `diagrams-v112-preview-lines.png` (따라간 선 · 방향 반전), `diagrams-v112-elec-screen.png`,
-  실제 도면 3장의 선 추적 검증: `diagrams-v112-elec-test.png`, `diagrams-v112-hvac-test.png`, `diagrams-v112-ash-test.png`
+- **APK**: `diagrams-rust-llm-picle-2.0.0.apk` (versionCode 5 · arm64-v8a · 서명됨) — 채팅으로 받아 폰에 설치
+- **미리보기 (v2.0.0)**: `diagrams-v200-landscape.png` (가로 1:2), `diagrams-v200-vision.png`
+  (2단계 판독이 따라간 선 위에 앉은 화면), `diagrams-v200-model.png` (모델 창), `diagrams-v200-samples.png` (샘플 창)
+- v1.1.2 미리보기: `diagrams-v112-preview-lines.png`, `diagrams-v112-elec-screen.png`, 실제 도면 3장
+  `diagrams-v112-elec-test.png` · `diagrams-v112-hvac-test.png` · `diagrams-v112-ash-test.png`
+
+## 2.0.0 — 2단계 하이브리드(선 먼저 → 비전 판독) + UI 수정 3건
+
+v1.1.2 의 선 추적은 그대로 두고, 그 **위에** 실제 부품 이름과 흐름 방향을 앉히는 2단계를 열었습니다.
+
+1. **1단계(빠름, ~1초)** — `lines.rs` 가 종이의 모든 획을 따라가 95~99% 일치로 남깁니다(그대로).
+2. **2단계(비전 판독)** — 판독 JSON(모델이 읽은 부품 이름·bbox·흐름)을 받으면,
+   - 상자와 겹치는 부품은 **이름·종류를 덮어쓰고**(모델이 이김), 확신도를 올립니다.
+   - 상자가 없던 부품은 점선 상자 + 이름표로 남깁니다.
+   - 흐름은 그 두 부품을 잇는 **따라간 선**을 찾아 방향 화살표로 그립니다(매체 색).
+   - 판독이 켜져 있는 동안 **모델이 확인하지 않은 과검출 상자는 숨깁니다**(화면이 낙서처럼 보이지 않게).
+   - 판독이 깨져 있으면 조용히 1단계 결과 그대로 돌아갑니다.
+   - 새 코드: `rust/engine/src/json.rs`(std 만의 JSON), `vision.rs`(지시문·답 파싱·매핑), `ffi.rs` 의 `dg_analyze_vision`,
+     앱의 `Vision.kt`(판독 결과·모델 계획·다운로더).
+3. **모델 내려받기** — Hugging Face 공개 주소에서 Qwen3.5-4B 4bit 를 **로그인 없이** 받습니다.
+   진행률·**이어받기(Range)**·취소·**크기 + SHA-256 + GGUF 머리 검증**까지. 계획·상태·검증은 Rust(`model_dl.rs`),
+   바이트 전송만 앱이 합니다. 받는 곳: `unsloth/Qwen3.5-4B-GGUF @ e87f1764`
+   (`Qwen3.5-4B-Q4_K_M.gguf` 2,740,937,888 B + `mmproj-F16.gguf` 672,423,616 B).
+4. **UI 수정 3건**
+   - **전체화면 겹침**: 계통 칩 줄 폭을 78% 로 묶고 안내 문구를 아래 오른쪽으로 옮겨 서로 덮지 않습니다.
+     노드 이름표도 **겹치지 않는 자리(위→아래→오른쪽→왼쪽)** 를 골라 놓습니다.
+   - **가로 화면 1:2**: 왼쪽 1/3 에 제목·탭·조작·요약, 오른쪽 2/3 에 도면이 **세로 끝까지**.
+     도면이 0 높이로 찌그러지지 않습니다(`LayoutMath.landscapeSplit`).
+   - **샘플 정리**: 상단 메뉴의 샘플 4종을 `샘플` 창 하나로 모았습니다(설명 포함).
+
+### 4B 런타임은 이 빌드에 없습니다 (정직하게)
+
+`mistral.rs`(Qwen3.5-4B 비전, GGUF + mmproj)를 `aarch64-linux-android` 로 빌드하는 것을 실제로 시도했고,
+**이 작업 환경에서는 컴파일이 불가능**했습니다: 프로세스당 데이터 메모리 상한 `RLIMIT_DATA = 2GiB`(하드리밋),
+전체 RAM 4GB. 의존 크레이트 700여 개는 전부 컴파일되지만 `mistralrs-core` 한 덩어리에서 rustc 가 OOM 이고,
+타입검사만 하는 `cargo check` 도 같은 지점에서 죽습니다. 게다가 mistral.rs 는 `aws-lc-sys`(C) · `esaxx-rs`(C++) ·
+`ring`(C/asm) 을 끌고 와 "순수 Rust" 규칙에도 걸립니다.
+
+그래서 APK 에는 런타임을 넣지 않았고, 앱은 **모델 창에서 그 사실을 먼저 알립니다**
+("4B 온디바이스 런타임: 이 빌드에는 미포함"). 대신:
+- 모델 파일은 지금도 내려받아 **검증해 둘 수 있고**(런타임이 붙으면 그대로 씀),
+- 판독 JSON 을 창에 **붙여넣어 앉힐 수 있고**(같은 판독을 다른 기기·다른 도구에서 만들어도 됨),
+- 준비물은 저장소에 다 있습니다: `vlm/` (mistral.rs 크레이트·JNI 다리·`build-android.sh`·계약 문서).
+  메모리 8GB 이상 머신에서 `cd vlm && sh build-android.sh` → `app/src/main/jniLibs/arm64-v8a/libdiagramvlm.so`
+  가 생기면 앱이 자동으로 런타임을 켭니다(`System.loadLibrary("diagramvlm")`).
 
 ## 1.1.2 — 선을 먼저 따라가고, 스스로 겹쳐 보며 95~99%까지
 
@@ -83,7 +127,10 @@ v1.1.1 은 **검출한 부품 상자를 잇는 선만** 남겨서, 종이에 그
 | `brain.rs` | 44종 부품·12종 매체 분류 · **Transformer 추론** + 모양 사전 + 영역별 구조 규칙 + 사람 교정(Engram) |
 | `loops.rs` | 매체별 계통 묶기(Union-Find) · 이름·색·경로 요약 |
 | `redraw.rs` | 레이어(SuGIyama식) 배치 · barycentre 정렬 · **계통 색 직교 배선** · display list · SVG · 애니메이션용 흐름 폴리라인 |
-| `ffi.rs` + `jni_shim.c` | 얇은 C/JNI 다리 (`dg_analyze`, `dg_cutout`, `dg_redraw_png/svg`, `dg_sample`, `dg_learn`) |
+| `json.rs` | std 만의 JSON 읽기기 — 모델 답의 ```json 담요·설명 문장 걷어내기, 문자열 안 중괄호 무시, 서로게이트 짝 |
+| `vision.rs` | **2단계 판독 계약** — 판독 지시문(사진 크기 포함), 답 파싱(관대하게), 상자 맞춤(중심 포함→IoU), 이름·종류 덮어쓰기, 흐름→따라간 선 방향(그래프 연결→기하), 사진 밖 좌표 버리기 |
+| `model_dl.rs` | 모델 계획·이어받기 위치·진행률 · **SHA-256(std)** · GGUF 머리(architecture) 검증 |
+| `ffi.rs` + `jni_shim.c` | 얇은 C/JNI 다리 (`dg_analyze`, `dg_cutout`, `dg_redraw_png/svg`, `dg_sample`, `dg_learn`, **`dg_analyze_vision`·`dg_vision_prompt`·`dg_model_plan/state/verify`**) |
 
 **설계 원칙**
 - 판단은 전부 폰 안에서. 인터넷 권한 없음. **0 API 토큰** — 학습된 가중치가 .so 안에 들어 있다.
@@ -95,6 +142,9 @@ v1.1.1 은 **검출한 부품 상자를 잇는 선만** 남겨서, 종이에 그
 ```sh
 # 엔진 시험
 sh rust/build.sh --test
+
+# 2단계(4B) 런타임 — 별도 머신(메모리 8GB+), vlm/README.md
+cd vlm && sh build-android.sh
 
 # 폰용 .so (NDK 27, arm64-v8a)
 sh rust/build.sh
@@ -108,12 +158,14 @@ sh rust/build.sh
 
 ## 시험
 
-- `cargo test` — 16개: PNG 왕복, 누끼, 상자/연결 추출, 뇌(역할·단계·신뢰), 사람 교정·방향 학습,
-  재작도, 샘플 4종, 외부 크레이트 0개, **Transformer 가중치 내장·사용**, **작은 사진 확대·웨이포인트**, **계통 묶음**,
-  **역전파 수치 미분 검사**
-- `./gradlew :app:testDebugUnitTest` — 23개 (Robolectric + JVM): JNI 로드·자체시험, display list 렌더, 분석 JSON,
-  노드 삭제/추가/연결, SVG 한글, 교정 학습, **줌/팬 계산 7개**(중심 고정·경계 제한·1배 스냅·무작위 500회),
-  **전체화면 방향 요청/복귀**, 화면 7장(샘플 분석·재작도·가로 전체화면 + 실제 사진 2장 + 새 분석·재작도 화면)
+- `cargo test` — **37개**: PNG 왕복, 누끼, 상자/연결 추출, 뇌(역할·단계·신뢰), 사람 교정·방향 학습,
+  재작도, 샘플 4종, 외부 크레이트 0개, Transformer 가중치 내장·사용, 작은 사진 확대·웨이포인트, 계통 묶음,
+  역전파 수치 미분 검사, **JSON 읽기 5개**, **2단계 판독 8개**(답 파싱·종류 사전·정규화 bbox·이름 앉기·흐름→선·
+  깨진 답이면 1단계 유지·지시문), **모델 5개**(SHA-256 벡터·GGUF 머리·이어받기 위치·계획)
+- `./gradlew :app:testDebugUnitTest` — **39개** (Robolectric + JVM): JNI 로드·자체시험, display list 렌더, 분석 JSON,
+  노드 삭제/추가/연결, SVG 한글, 교정 학습, 줌/팬 계산 7개, 전체화면 방향 요청/복귀,
+  **2단계 판독 파싱 4개**, **모델 계획/상태/진행률 + 가로 1:2 분할 5개**,
+  화면 12장 (샘플 분석·재작도·가로 전체화면·실제 사진 3장·**가로 1:2**·**2단계 판독**·**모델 창**·**샘플 창**)
 
 ## 실제 계통도 10장 벤치마크 (v1.1 · 2026-12-13)
 
@@ -126,7 +178,8 @@ v1.1 은 여기에 **작은 사진 확대 · 배관 웨이포인트 · 계통 �
 
 ## 한계 (솔직하게)
 
-- **글자 인식(OCR)은 없습니다.** 라벨 "TR-1" 을 읽지 않고, 모양·연결·위치·색으로 종류를 추론한 뒤 한국어 이름을 붙입니다.
+- **엔진 자체의 글자 인식(OCR)은 없습니다.** 1단계는 라벨 "TR-1" 을 읽지 않고 모양·연결·위치·색으로 종류를 추론합니다.
+  실제 이름은 **2단계 판독**(4B 런타임 또는 붙여넣은 판독 JSON)이 앉힙니다. 4B 런타임은 이 APK 에 없습니다(`vlm/README.md`).
   그래서 실제 공조 사진에서 냉각탑을 '여과기'로 부르는 식의 오분류가 남습니다(앱에서 고치면 학습됩니다).
 - 손으로 그린 단선도처럼 **작은 기호만 늘어선 도면**은 노드가 적게 잡힙니다(`sl_wiring`: 2/8).
 - 자세한 Transformer 구조·학습은 `docs/transformer.md`.

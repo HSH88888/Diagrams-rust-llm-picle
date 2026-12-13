@@ -225,3 +225,99 @@ fn zero_external_crates() {
     let head = deps.split('[').next().unwrap_or("");
     assert!(head.trim().is_empty(), "외부 크레이트가 추가되었습니다: {head}");
 }
+
+/* ── v2.0.0: 2단계(비전 판독 → 따라간 선) ─────────────────────────── */
+
+#[test]
+fn vision_labels_land_on_stage_one_boxes() {
+    let img = synthetic_diagram();
+    let a = eng::analyze(&img, "/tmp/dg-test-empty.txt");
+    let s = a.scale.max(1) as f32;
+    assert!(a.graph.nodes.len() >= 3, "상자가 부족합니다");
+
+    // 1단계가 찾은 상자 자리에 그대로 이름을 붙인 판독 답을 만든다
+    let mut comps = Vec::new();
+    for (i, n) in a.graph.nodes.iter().enumerate().take(3) {
+        let (x, y, w, h) = (
+            (n.x as f32 / s) as i32,
+            (n.y as f32 / s) as i32,
+            (n.w as f32 / s).max(2.0) as i32,
+            (n.h as f32 / s).max(2.0) as i32,
+        );
+        let (label, kind) = match i {
+            0 => ("DS", "source"),
+            1 => ("TR-1", "transformer"),
+            _ => ("CB1", "breaker"),
+        };
+        comps.push(format!(
+            "{{\"label\":\"{}\",\"kind\":\"{}\",\"bbox\":[{},{},{},{}],\"conf\":0.9}}",
+            label, kind, x, y, w, h
+        ));
+    }
+    let json = format!(
+        "{{\"model\":\"Qwen3.5-4B\",\"title\":\"시험 계통도\",\"components\":[{}],\"flows\":[]}}",
+        comps.join(",")
+    );
+    let v = eng::analyze_with_vision(&img, "/tmp/dg-test-empty.txt", "", &json);
+    let (applied, model) = v.vis.clone().expect("비전 결과가 없습니다");
+    assert_eq!(model, "Qwen3.5-4B");
+    assert_eq!(applied.matched, 3, "상자 3개에 이름이 앉아야 합니다: {applied:?}");
+    let labels: Vec<&str> = v.inf.nodes.iter().map(|n| n.label.as_str()).collect();
+    assert!(labels.contains(&"DS"), "{labels:?}");
+    assert!(labels.contains(&"TR-1"), "{labels:?}");
+    assert!(v.inf.nodes.iter().filter(|n| n.vis == 1).count() >= 3);
+    let out = eng::analysis_json(&v);
+    assert!(out.contains("\"vision\":{\"active\":1"), "JSON 에 비전 블록이 없습니다");
+    assert!(out.contains("\"model\":\"Qwen3.5-4B\""));
+}
+
+#[test]
+fn vision_flow_turns_into_line_direction() {
+    let img = synthetic_diagram();
+    let a = eng::analyze(&img, "/tmp/dg-test-empty.txt");
+    let s = a.scale.max(1) as f32;
+    // 서로 연결된 두 상자를 고른다
+    let e = a.graph.edges.iter().find(|e| e.a != e.b).expect("연결이 없습니다");
+    let (na, nb) = (&a.graph.nodes[e.a], &a.graph.nodes[e.b]);
+    let bx = |n: &eng::graph::Node| {
+        format!(
+            "[{},{},{},{}]",
+            (n.x as f32 / s) as i32,
+            (n.y as f32 / s) as i32,
+            (n.w as f32 / s).max(2.0) as i32,
+            (n.h as f32 / s).max(2.0) as i32
+        )
+    };
+    let json = format!(
+        "{{\"components\":[{{\"label\":\"P1\",\"kind\":\"pump\",\"bbox\":{}}},{{\"label\":\"V1\",\"kind\":\"valve\",\"bbox\":{}}}],\
+         \"flows\":[{{\"from\":\"P1\",\"to\":\"V1\",\"medium\":\"water\",\"conf\":0.8}}]}}",
+        bx(na),
+        bx(nb)
+    );
+    let v = eng::analyze_with_vision(&img, "/tmp/dg-test-empty.txt", "", &json);
+    let (applied, _) = v.vis.clone().expect("비전 결과가 없습니다");
+    assert_eq!(applied.matched, 2);
+    assert_eq!(applied.links.len(), 1);
+    assert_eq!(applied.links[0].medium, "water");
+    assert!(applied.flows + applied.flows_lost >= 1);
+    let out = eng::analysis_json(&v);
+    assert!(out.contains("\"links\":["));
+}
+
+#[test]
+fn broken_vision_answer_leaves_stage_one_untouched() {
+    let img = synthetic_diagram();
+    let a = eng::analyze(&img, "/tmp/dg-test-empty.txt");
+    let v = eng::analyze_with_vision(&img, "/tmp/dg-test-empty.txt", "", "모델이 아무 말도 하지 않았습니다");
+    assert!(v.vis.is_none());
+    assert_eq!(v.inf.nodes.len(), a.inf.nodes.len());
+    assert!(eng::analysis_json(&v).contains("\"vision\":{\"active\":0}"));
+}
+
+#[test]
+fn vision_prompt_carries_the_image_size() {
+    let p = eng::vision::prompt(1080, 660);
+    assert!(p.contains("1080 x 660"));
+    assert!(p.contains("\"components\""));
+    assert!(p.contains("\"flows\""));
+}

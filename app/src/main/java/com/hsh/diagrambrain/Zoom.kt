@@ -83,3 +83,18 @@ object ZoomMath {
         return if (z <= MIN_ZOOM + 0.02f) MIN_ZOOM else z
     }
 }
+
+/**
+ * v2.0.0 — 가로 화면 1:2 나눔. 왼쪽 1/3 에 제목·탭·조작·요약, 오른쪽 2/3 에 도면.
+ * 도면이 0 높이로 찌그러지지 않게 하는 것이 목적이라, 나눔 자체를 한 곳에 둔다.
+ */
+object LayoutMath {
+    /** 왼쪽 패널이 차지하는 비율 */
+    const val LEFT_FRACTION: Float = 1f / 3f
+
+    /** 전체 폭 → (왼쪽, 오른쪽) 폭 */
+    fun landscapeSplit(total: Float): Pair<Float, Float> = Pair(total * LEFT_FRACTION, total * (1f - LEFT_FRACTION))
+
+    /** 세로 화면에서 도면이 최소한 이만큼은 보이게(px) */
+    const val MIN_CANVAS_PX: Float = 120f
+}

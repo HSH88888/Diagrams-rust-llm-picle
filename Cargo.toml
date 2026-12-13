@@ -1,5 +1,7 @@
 [workspace]
 members = ["rust/engine", "rust/cli"]
+# vlm/ 은 mistral.rs(Qwen3.5-4B 런타임) 준비물 — 기본 빌드에서 뺀다 (vlm/README.md)
+exclude = ["vlm"]
 resolver = "2"
 
 [profile.release]
