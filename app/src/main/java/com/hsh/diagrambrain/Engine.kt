@@ -26,7 +26,7 @@ class AppState(private val context: Context) {
     var tab by mutableStateOf(0)
     var view by mutableStateOf(0) // 0 원본, 1 누끼, 2 AI 분석
     var busy by mutableStateOf(false)
-    var status by mutableStateOf("사진을 고르거나 아래 샘플 계통도를 눌러 주세요")
+    var status by mutableStateOf("사진을 고르거나 「샘플」에서 계통도를 고르세요")
     var source by mutableStateOf<Bitmap?>(null)
     var cutout by mutableStateOf<Bitmap?>(null)
     var analysis by mutableStateOf<Analysis?>(null)
