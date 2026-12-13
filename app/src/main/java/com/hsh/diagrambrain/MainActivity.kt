@@ -1536,6 +1536,25 @@ internal fun ModelDialog(state: AppState, onDismiss: () -> Unit) {
     }
 }
 
+/** 모델 창의 진행 막대 — 진행률·완료 색을 한 곳에서 그린다. */
+@Composable
+private fun ProgressBar(pct: Float, done: Boolean, heightDp: Int, active: Boolean = false) {
+    val r = RoundedCornerShape(heightDp.dp / 2)
+    val fill = when {
+        done -> Color(0xFF2E9E6B)
+        active -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+    }
+    androidx.compose.foundation.layout.Box(
+        Modifier.fillMaxWidth().height(heightDp.dp).background(MaterialTheme.colorScheme.surfaceVariant, r),
+    ) {
+        val w = (pct / 100f).coerceIn(0f, 1f)
+        if (w > 0f) {
+            androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth(w).height(heightDp.dp).background(fill, r))
+        }
+    }
+}
+
 /** 모델 창의 내용 (시험에서 그대로 그려 본다). */
 @Composable
 internal fun ModelPanel(state: AppState, onDismiss: () -> Unit) {
@@ -1578,49 +1597,78 @@ internal fun ModelPanel(state: AppState, onDismiss: () -> Unit) {
 
                 Spacer(Modifier.height(8.dp))
                 Text("모델 파일 (공개 · 로그인 불필요)", fontSize = 12.sp)
+                Text("합계 약 3.4GB — Wi-Fi 에서 받는 것을 권합니다 (받는 동안 앱을 켜 두세요)", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val files = ms?.files ?: emptyList()
                 if (files.isEmpty()) {
                     Text("계획을 읽지 못했습니다", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                files.forEach { f ->
+                // ── 전체(두 파일 합) 진행 ── v2.0.1: 받는 동안 실제 바이트로 움직인다
+                if (files.isNotEmpty() && (dl != null || planHave(ms, dl) > 0)) {
+                    val allHave = planHave(ms, dl)
+                    val allPct = planPct(ms, dl)
+                    val allTotal = if ((ms?.total ?: 0L) > 0) ms!!.total else (dl?.planTotal ?: 0L)
                     Column(Modifier.padding(vertical = 3.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(f.name, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                            Text("전체", fontSize = 11.sp, modifier = Modifier.weight(1f))
                             Text(
-                                "${f.have / (1 shl 20)} / ${f.expected / (1 shl 20)}MB · ${f.pct.toInt()}%",
+                                "${mbText(allHave)} / ${mbText(allTotal)} · ${allPct.toInt()}%",
                                 fontSize = 10.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         Spacer(Modifier.height(3.dp))
-                        androidx.compose.foundation.layout.Box(
-                            Modifier.fillMaxWidth().height(6.dp).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(3.dp)),
-                        ) {
-                            androidx.compose.foundation.layout.Box(
-                                Modifier
-                                    .fillMaxWidth((f.pct / 100f).coerceIn(0f, 1f))
-                                    .height(6.dp)
-                                    .background(
-                                        if (f.status == "complete") Color(0xFF2E9E6B) else MaterialTheme.colorScheme.primary,
-                                        RoundedCornerShape(3.dp),
-                                    ),
+                        ProgressBar(allPct, allHave >= allTotal && allTotal > 0, 8)
+                    }
+                    Spacer(Modifier.height(2.dp))
+                }
+                files.forEach { f ->
+                    val shown = fileShownHave(f, dl)
+                    val pct = fileShownPct(f, dl)
+                    val active = dl?.running == true && dl.file == f.name
+                    Column(Modifier.padding(vertical = 3.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(f.name, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                            Text(
+                                "${mbText(shown)} / ${mbText(f.expected)} · ${pct.toInt()}%",
+                                fontSize = 10.sp,
+                                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        Spacer(Modifier.height(3.dp))
+                        ProgressBar(pct, f.status == "complete" || shown >= f.expected, 6, active)
                         Text(
-                            when (f.status) {
-                                "complete" -> "다 받음" + if (f.arch.isNotEmpty()) " · GGUF $${f.arch}" else ""
-                                "partial" -> "일부 받음 (이어받기 가능)"
-                                "extra" -> "크기보다 큼 — 다시 받아야 합니다"
+                            when {
+                                active -> "받는 중…"
+                                f.status == "complete" -> "다 받음" + if (f.arch.isNotEmpty()) " · GGUF ${f.arch}" else ""
+                                f.status == "partial" -> "일부 받음 (이어받기 가능)"
+                                f.status == "extra" -> "크기보다 큼 — 다시 받아야 합니다"
                                 else -> "아직 없음"
                             },
                             fontSize = 9.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
-                if (dl != null && dl.running) {
-                    Spacer(Modifier.height(4.dp))
-                    Text("${dl.message} · ${dl.pct.toInt()}%", fontSize = 10.sp, color = MaterialTheme.colorScheme.primary)
+                // ── 상태 한 줄 — v2.0.1: 실패·완료·취소도 남는다(예전엔 running 일 때만 보였다)
+                val line = downloadText(dl)
+                if (line != null) {
+                    Spacer(Modifier.height(5.dp))
+                    val tone = downloadTone(dl)
+                    val tint = when (tone) {
+                        DmTone.RUNNING -> MaterialTheme.colorScheme.primary
+                        DmTone.OK -> Color(0xFF1B7F4B)
+                        DmTone.BAD -> Color(0xFFB3261E)
+                        DmTone.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    val bg = when (tone) {
+                        DmTone.RUNNING -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                        DmTone.OK -> Color(0xFFE3F6EC)
+                        DmTone.BAD -> Color(0xFFFDE7E5)
+                        DmTone.NEUTRAL -> MaterialTheme.colorScheme.surfaceVariant
+                    }
+                    Surface(color = bg, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Text(line, Modifier.padding(horizontal = 8.dp, vertical = 6.dp), fontSize = 10.sp, color = tint)
+                    }
                 }
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1630,7 +1678,7 @@ internal fun ModelPanel(state: AppState, onDismiss: () -> Unit) {
                         }
                     } else {
                         Button(onClick = { state.startModelDownload() }, shape = RoundedCornerShape(9.dp)) {
-                            Text(if (ms?.complete == true) "다시 확인" else "내려받기 (3.2GB)", fontSize = 11.sp)
+                            Text(downloadButtonLabel(dl, ms), fontSize = 11.sp)
                         }
                     }
                     OutlinedButton(onClick = { state.deleteModel() }, shape = RoundedCornerShape(9.dp)) {

@@ -83,23 +83,56 @@ class AppState(private val context: Context) {
         if (modelPlan == null) modelPlan = runCatching { ModelPlan.parse(NativeBrain.modelPlan(modelDir)) }.getOrNull()
     }
 
+    /**
+     * v2.0.1 — 받는 도중 파일 막대를 실제 바이트로 움직인다.
+     * (끝나면 `refreshModelState()` 가 디스크에서 다시 재므로 여기 값은 표시용이다.)
+     */
+    private fun applyLiveModelState(p: DownloadProgress) {
+        val cur = modelState ?: return
+        if (p.file.isEmpty()) return
+        var changed = false
+        val files = cur.files.map { f ->
+            if (f.name != p.file) f else {
+                val capped = if (f.expected > 0) p.bytes.coerceAtMost(f.expected) else p.bytes
+                val have = maxOf(f.have, capped)
+                if (have <= f.have) f else {
+                    changed = true
+                    f.copy(have = have, status = if (f.expected > 0 && have >= f.expected) "complete" else "partial")
+                }
+            }
+        }
+        if (!changed) return
+        modelState = cur.copy(have = files.sumOf { it.have }, files = files)
+    }
+
     /** 공개 HF 주소에서 두 파일을 받는다(이어받기·취소 가능). */
     fun startModelDownload() {
         if (downloader?.running == true) return
         File(modelDir).mkdirs()
         val plan = runCatching { ModelPlan.parse(NativeBrain.modelPlan(modelDir)) }.getOrNull()
         if (plan == null) {
-            status = "내려받기 계획을 만들지 못했습니다"
+            val msg = "내려받기 계획을 만들지 못했습니다 (엔진 응답 없음)"
+            status = msg
+            download = DownloadProgress(false, "", 0, 0, msg, outcome = DmOutcome.FAILED)
             return
         }
         modelPlan = plan
         status = "Qwen3.5-4B 내려받기 시작 (${plan.total / (1 shl 20)}MB)"
+        // 누르자마자 창이 "취소" 로 바뀌고 무엇을 하는지 보이게
+        download = DownloadProgress(true, "", 0, 0, "연결하는 중…", planTotal = plan.total)
         val d = ModelDownloader(
             modelDir,
-            onProgress = { p -> post { download = p; status = "${p.message} · ${p.pct.toInt()}%" } },
-            onDone = { msg ->
+            onProgress = { p ->
                 post {
-                    download = (download ?: DownloadProgress(false, "", 0, 0, "")).copy(running = false, message = msg)
+                    download = p
+                    applyLiveModelState(p)
+                    status = p.line() ?: status
+                }
+            },
+            onDone = { msg, outcome ->
+                post {
+                    val base = download ?: DownloadProgress.idle()
+                    download = base.copy(running = false, message = msg, outcome = outcome, bps = 0)
                     status = msg
                     refreshModelState()
                 }
@@ -117,6 +150,7 @@ class AppState(private val context: Context) {
     fun deleteModel() {
         runCatching { File(modelDir).listFiles()?.forEach { it.delete() } }
         refreshModelState()
+        if (download?.running != true) download = null
         status = "모델 파일을 지웠습니다"
     }
 

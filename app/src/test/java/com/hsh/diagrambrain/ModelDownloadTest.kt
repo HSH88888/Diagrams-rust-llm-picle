@@ -61,6 +61,21 @@ class ModelDownloadTest {
         assertNullPlan()
     }
 
+    /**
+     * v2.0.1 — 매니페스트에 INTERNET 권한이 없으면 소켓이 EACCES 로 막혀
+     * 3.4GB 를 한 바이트도 받지 못한다(2.0.0 이 그 상태였다).
+     */
+    @Test
+    fun manifest_asks_for_internet() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val info = app.packageManager.getPackageInfo(
+            app.packageName,
+            android.content.pm.PackageManager.GET_PERMISSIONS,
+        )
+        val perms = info.requestedPermissions?.toList() ?: emptyList()
+        assertTrue("INTERNET 권한이 없습니다: $perms", perms.contains(android.Manifest.permission.INTERNET))
+    }
+
     private fun assertNullPlan() {
         assertEquals(null, ModelPlan.parse("쓰레기"))
     }

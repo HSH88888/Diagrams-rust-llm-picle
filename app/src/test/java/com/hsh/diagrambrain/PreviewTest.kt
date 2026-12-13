@@ -387,6 +387,61 @@ class PreviewTest {
         }
     }
 
+    /** v2.0.1 — 창 안에서 진행률·오류·완료가 실제로 보이는지 세 상태를 그려 남긴다 */
+    @Test
+    fun modelDialogDownloadStates() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val state = AppState(app)
+        state.init()
+        val ms = state.modelState
+        val qwen = ms?.files?.getOrNull(0)?.name ?: "Qwen3.5-4B-Q4_K_M.gguf"
+        val total = ms?.total ?: 3413361504L
+
+        // ① 받는 중 — 실제 바이트로 막대가 43% 를 가리킨다
+        state.download = DownloadProgress(
+            true, qwen, 1_178_000_000L, 2_740_937_888L, "받는 중 $qwen",
+            doneBefore = 0, planTotal = total, bps = 12L * 1024 * 1024,
+        )
+        render("diagrams-v201-model-running.png") {
+            DiagramTheme {
+                androidx.compose.material3.Surface(color = androidx.compose.ui.graphics.Color(0xFFF2F4F8)) {
+                    ModelPanel(state, onDismiss = {})
+                }
+            }
+        }
+        assertTrue("실패 문구가 사라졌습니다", downloadText(state.download) != null)
+
+        // ② 실패 — 302 를 따라가지 못했을 때처럼. 예전엔 이 문구가 사라졌다
+        state.download = DownloadProgress(
+            false, qwen, 0, 2_740_937_888L,
+            "받기 실패: HTTP 302 — 서버가 거절 · $qwen · 거친 곳 huggingface.co → us.aws.cdn.hf.co",
+            doneBefore = 0, planTotal = total, outcome = DmOutcome.FAILED,
+        )
+        render("diagrams-v201-model-failed.png") {
+            DiagramTheme {
+                androidx.compose.material3.Surface(color = androidx.compose.ui.graphics.Color(0xFFF2F4F8)) {
+                    ModelPanel(state, onDismiss = {})
+                }
+            }
+        }
+        assertEquals(DmTone.BAD, downloadTone(state.download))
+        assertTrue(downloadText(state.download)!!.contains("HTTP 302"))
+
+        // ③ 완료 — 초록 한 줄
+        state.download = DownloadProgress(
+            false, "", total, total, "모델 준비 완료 — 두 파일 모두 검증되었습니다",
+            planTotal = total, outcome = DmOutcome.COMPLETE,
+        )
+        render("diagrams-v201-model-done.png") {
+            DiagramTheme {
+                androidx.compose.material3.Surface(color = androidx.compose.ui.graphics.Color(0xFFF2F4F8)) {
+                    ModelPanel(state, onDismiss = {})
+                }
+            }
+        }
+        assertEquals(DmTone.OK, downloadTone(state.download))
+    }
+
     /** 샘플 창 — 상단 메뉴 대신 한 창에서 4종을 고른다 */
     @Test
     fun sampleDialogScreen() {

@@ -1,4 +1,4 @@
-# 🧠 Rust LLM Diagram Brain 2.0.0
+# 🧠 Rust LLM Diagram Brain 2.0.1
 
 **순수 Rust(std만, 외부 크레이트 0개)로 읽는 계통도 뇌** — 사진을 넣으면 선을 눅여(누끼)
 상자·기호·**배관 폴리라인**을 뽑고, **진짜 Transformer Encoder**(학습된 25,785개 가중치)가
@@ -14,11 +14,32 @@
 
 ## 받기
 
-- **APK**: `diagrams-rust-llm-picle-2.0.0.apk` (versionCode 5 · arm64-v8a · 서명됨) — 채팅으로 받아 폰에 설치
+- **APK**: `diagrams-rust-llm-picle-2.0.1.apk` (versionCode 6 · arm64-v8a · 서명됨) — 채팅으로 받아 폰에 설치
+- **미리보기 (v2.0.1 모델 창)**: `diagrams-v201-model-running.png` (받는 중 — 전체·파일 막대와 MB/s),
+  `diagrams-v201-model-failed.png` (실패 문구가 창 안에 남는다), `diagrams-v201-model-done.png` (완료)
 - **미리보기 (v2.0.0)**: `diagrams-v200-landscape.png` (가로 1:2), `diagrams-v200-vision.png`
   (2단계 판독이 따라간 선 위에 앉은 화면), `diagrams-v200-model.png` (모델 창), `diagrams-v200-samples.png` (샘플 창)
 - v1.1.2 미리보기: `diagrams-v112-preview-lines.png`, `diagrams-v112-elec-screen.png`, 실제 도면 3장
   `diagrams-v112-elec-test.png` · `diagrams-v112-hvac-test.png` · `diagrams-v112-ash-test.png`
+
+## 2.0.1 — 모델 내려받기 수리(리다이렉트·진행률·오류 표시)
+
+2.0.0 에서 「내려받기」를 눌러도 아무 일도 일어나지 않던 문제를 고쳤습니다.
+
+1. **인터넷 권한이 없었습니다** — `AndroidManifest.xml` 에 `android.permission.INTERNET` 이 없어
+   소켓이 `EACCES` 로 즉시 막혔습니다(한 바이트도 받지 못함). 권한을 넣고, 이 경우의 오류는
+   "인터넷을 쓸 수 없습니다" 로 바로 알립니다.
+2. **302 리다이렉트를 직접 따라갑니다** — `huggingface.co` 는 실제 파일을 `us.aws.cdn.hf.co` 로
+   넘깁니다(호스트가 바뀜). `HttpFetch` 가 301/302/303/307/308 을 최대 8번 직접 따라가고,
+   **한 칸 넘어갈 때마다 `Range` 를 새 주소에 다시 붙입니다**. `Accept-Encoding: identity` 로
+   압축을 꺼 진행률과 Content-Length 를 맞춥니다. 200(이어받기 거부)·206(부분)·416(위치 거절)을 구분.
+3. **끊겨도 4번까지 다시 잇습니다** — 디스크에 받은 데서 이어서. 서버가 이어받기를 거부하면 처음부터.
+4. **창 안에서 진행률이 움직입니다** — 전체(두 파일 합) 막대 + 파일별 막대가 실제 바이트·MB/s 로
+   갱신됩니다(`~400ms`). 버튼은 누르는 즉시 「취소」로 바뀝니다.
+5. **오류·완료 문구가 사라지지 않습니다** — 예전에는 `running` 일 때만 보여서 "받기 실패: …" 가
+   창에서 지워졌습니다. 이제 실패(빨강)·진행(파랑)·완료(초록)·취소(회색)로 남고, 버튼도 「다시 시도」가 됩니다.
+6. 시험 — `ModelDownloadRedirectTest` 가 작은 HTTP 서버로 **302 → 다른 호스트 307 → 206 이어받기** 사슬과
+   Range 재전송을 실제로 확인하고, `DG_NET_TEST=1` 이면 진짜 허깅페이스(`huggingface.co → us.aws.cdn.hf.co`, 206)까지 확인합니다.
 
 ## 2.0.0 — 2단계 하이브리드(선 먼저 → 비전 판독) + UI 수정 3건
 
