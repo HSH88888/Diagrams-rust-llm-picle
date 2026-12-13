@@ -631,6 +631,11 @@ impl Brain {
             };
             if let Some(t) = forced {
                 med_scores[t] += 9.0;
+            } else if expert == 1 {
+                // 흑백 도면: 양 끝 부품이 매체를 알려 준다 (구조 사전)
+                if let Some(m) = structural_medium(&CATS[infer_nodes[e.a].category].name, &CATS[infer_nodes[e.b].category].name) {
+                    med_scores[m] += 2.6;
+                }
             }
             let mut mi = 0usize;
             for m in 0..NMED {
@@ -1100,6 +1105,37 @@ fn prior_score(cat: usize, f: &NodeFeat) -> f32 {
         }
         _ => 0.0,
     }
+}
+
+/// 배관 양 끝 부품 종류 → 매체 (도면 관례). 색이 없는 도면에서 쓴다.
+fn structural_medium(a: &str, b: &str) -> Option<usize> {
+    let pair = |x: &str, y: &str| (a == x && b == y) || (a == y && b == x);
+    let any = |x: &str| a == x || b == x;
+    if any("cooling_tower") {
+        return Some(0); // 냉각수
+    }
+    if pair("boiler", "hx") || pair("boiler", "header") || pair("boiler", "valve") || pair("boiler", "tank") {
+        return Some(2); // 증기
+    }
+    if pair("hx", "tank") || pair("hx", "pump") {
+        return Some(3); // 응축수
+    }
+    if any("chiller") {
+        return Some(if any("ahu") || any("coil") { 1 } else { 0 });
+    }
+    if any("coil") || any("ahu") || any("duct") || any("fan") || any("damper") {
+        return Some(if any("room") { 5 } else { 4 });
+    }
+    if any("room") {
+        return Some(5); // 환기
+    }
+    if any("hopper") || any("silo") || any("blower") {
+        return Some(8); // 회
+    }
+    if any("header") || any("pump") || any("tank") {
+        return Some(9); // 용수
+    }
+    None
 }
 
 /// 구조 규칙 — 모양·차수·위치가 분명한 경우의 강한 보정.
