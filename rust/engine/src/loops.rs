@@ -142,11 +142,15 @@ pub fn build(g: &Graph, inf: &Inference) -> Loops {
             name = format!("{} · {}", name, parts.join(", "));
         }
         // 색: 컬러 도면이면 실제 선 색, 흑백이면 매체 기본색
-        let base = if chromatic && accn > 0.0 {
+        let mut base = if chromatic && accn > 0.0 {
             [(acc[0] / accn) as u8, (acc[1] / accn) as u8, (acc[2] / accn) as u8]
         } else {
             MEDIUMS[medium].color
         };
+        // 거의 무채색(흑백 도면)이면 매체 기본색으로 — 흐르는 펄스가 또렷해진다
+        if crate::color::chroma(base) < 0.10 {
+            base = MEDIUMS[medium].color;
+        }
         let k2 = 1.0 - 0.09 * (k % 4) as f32;
         let color = shade(base, k2);
         // 흐름 순서: 단계 높은 순 → 낮은 순 (Source → Sink)

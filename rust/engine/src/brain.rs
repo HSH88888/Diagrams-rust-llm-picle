@@ -653,8 +653,8 @@ impl Brain {
             let mtop2 = sorted.get(1).map(|x| x.1).unwrap_or(0.0);
             let _ = mi;
             let mi = sorted[0].0;
-            // 전기·로직 도면의 선은 전력·제어 — 색이 뚜렷하지 않으면 영역이 정한다
-            let mi = if expert != 1 && sat <= sat_thr { 7 } else { mi };
+            // 전기·로직 도면의 선은 전력·제어 (색이 있어도 매체는 하나)
+            let mi = if expert != 1 { 7 } else { mi };
             let p = edge_dir[k];
             let dir_conf = if e.dir_known { 1.0 } else { (p - 0.5).abs() * 2.0 };
             infer_edges.push(EdgeInfer {
