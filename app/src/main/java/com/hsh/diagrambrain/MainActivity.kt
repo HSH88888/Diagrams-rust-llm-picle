@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -487,7 +488,7 @@ private fun RedrawTab(state: AppState) {
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
     var note by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxWidth().weight(1f).padding(10.dp)) {
+        Column(Modifier.fillMaxWidth().weight(1f)) {
             if (bmp == null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text("분석을 마치면 여기에 깨끗한 재작도가 나옵니다", color = Color(0xFF667085), fontSize = 13.sp)
@@ -496,8 +497,10 @@ private fun RedrawTab(state: AppState) {
                 val image = bmp.asImageBitmap()
                 Canvas(
                     Modifier
-                        .fillMaxSize()
-                        .background(Color(0xFFE8ECF3), RoundedCornerShape(12.dp))
+                        .fillMaxWidth()
+                        .padding(10.dp)
+                        .aspectRatio(image.width.toFloat() / image.height.toFloat())
+                        .background(Color.White, RoundedCornerShape(12.dp))
                         .onSizeChanged { boxSize = it }
                         .pointerInput(Unit) {
                             detectTransformGestures { _, p, z, _ ->
@@ -515,6 +518,7 @@ private fun RedrawTab(state: AppState) {
                         dstSize = IntSize((image.width * s).roundToInt(), (image.height * s).roundToInt()),
                     )
                 }
+                Spacer(Modifier.weight(1f))
             }
         }
         Row(
