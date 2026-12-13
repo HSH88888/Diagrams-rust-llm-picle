@@ -552,15 +552,8 @@ private fun FlowControls(state: AppState, compact: Boolean = false) {
                     state.playing = true
                 }, fontSize = 10.sp)
             }
-            if (compact) {
-                Text(
-                    "계통 ${a.loops.size}",
-                    fontSize = 10.sp,
-                    maxLines = 1,
-                    softWrap = false,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            // compact(가로 화면 좁은 패널)에서는 계통 수를 여기 쓰지 않는다 —
+            // 줄이 넘쳐 글자가 세로로 쪼개지는 것보다 요약줄에 두는 편이 낫다
         }
         if (!compact) {
             Row(
