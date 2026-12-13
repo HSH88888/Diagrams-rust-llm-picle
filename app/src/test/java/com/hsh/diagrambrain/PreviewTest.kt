@@ -1,6 +1,7 @@
 package com.hsh.diagrambrain
 
 import android.graphics.Bitmap
+import android.content.pm.ActivityInfo
 import android.graphics.Canvas
 import android.os.Looper
 import android.view.View
@@ -176,6 +177,78 @@ class PreviewTest {
         render("diagrams-v110-ash-test.png") {
             DiagramTheme { DiagramApp(state) }
         }
+    }
+
+    /** v1.1.1 — 접힌 메뉴로 도면 자리를 넓힌 분석 화면 */
+    @Test
+    fun compactAnalyzeScreen() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val state = AppState(app)
+        state.init()
+        state.loadSample(0)
+        waitFor(state)
+        state.view = 2
+        state.phase = 0.35f
+        render("diagrams-v111-preview-analyze.png") {
+            DiagramTheme { DiagramApp(state) }
+        }
+    }
+
+    /** v1.1.1 — 상자에 꼭 맞춘 재작도 화면(확대·이동 가능) */
+    @Test
+    fun compactRedrawScreen() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val state = AppState(app)
+        state.init()
+        state.loadSample(3)
+        waitFor(state)
+        state.tab = 1
+        state.phase = 0.5f
+        render("diagrams-v111-preview-redraw.png") {
+            DiagramTheme { DiagramApp(state) }
+        }
+    }
+
+    /** v1.1.1 — ⛶ 가로 전체화면 뷰어 (시스템 막대 없이 도면만) */
+    @Test
+    @Config(sdk = [34], qualifiers = "ko-rKR-w914dp-h411dp-land-xhdpi")
+    fun fullscreenLandscapeScreen() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val state = AppState(app)
+        state.init()
+        state.loadSample(3)
+        waitFor(state)
+        state.view = 2
+        state.phase = 0.42f
+        state.fullscreen = FullscreenTarget.ANALYZE
+        render("diagrams-v111-fullscreen.png") {
+            DiagramTheme { DiagramApp(state) }
+        }
+    }
+
+    /** ⛶ 를 열면 가로 방향을 요청하고, 닫으면 원래대로 되돌린다. */
+    @Test
+    fun fullscreenRequestsLandscapeAndRestores() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val activity = controller.get()
+        assertEquals(
+            "처음에는 방향을 고정하지 않는다",
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED,
+            activity.requestedOrientation,
+        )
+        FullscreenWindow.enter(activity)
+        assertEquals(
+            "전체화면을 열면 가로(센서) 방향을 요청해야 합니다",
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
+            activity.requestedOrientation,
+        )
+        FullscreenWindow.exit(activity)
+        assertEquals(
+            "전체화면을 닫으면 방향을 원래대로 되돌려야 합니다",
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED,
+            activity.requestedOrientation,
+        )
+        controller.pause().stop().destroy()
     }
 
     private fun waitFor(state: AppState, timeoutMs: Long = 25000) {

@@ -41,6 +41,8 @@ class AppState(private val context: Context) {
     var speed by mutableFloatStateOf(1f)
     var phase by mutableFloatStateOf(0f)
     var loopFocus by mutableStateOf<Int?>(null)
+    /** 지금 ⛶ 가로 전체화면으로 띄운 도면 (null 이면 일반 화면) */
+    var fullscreen by mutableStateOf<FullscreenTarget?>(null)
     val redrawScale = 1.35f
 
     private var rgba: ByteArray? = null
