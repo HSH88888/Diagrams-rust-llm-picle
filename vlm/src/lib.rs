@@ -74,7 +74,7 @@ impl GgubBuilder {
             // 비전 타워(mmproj) — 이것이 있어야 사진을 읽는다
             .with_mmproj_files(vec![MMPROJ_FILE])
             .with_max_edge(MAX_EDGE)
-            .force_cpu()
+            .with_force_cpu()
             .with_max_num_seqs(1)
             .build()
             .await?;
