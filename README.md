@@ -1,4 +1,4 @@
-# 🧠 Rust LLM Diagram Brain 2.1.2
+# 🧠 Rust LLM Diagram Brain 2.1.3
 
 **순수 Rust(std만, 외부 크레이트 0개)로 읽는 계통도 뇌** — 사진을 넣으면 선을 눅여(누끼)
 상자·기호·**배관 폴리라인**을 뽑고, **진짜 Transformer Encoder**(학습된 25,785개 가중치)가
@@ -19,6 +19,14 @@
 `panic = "unwind"` + `catch_unwind`(panic → 코드 -4 + 문장), 8MB 스택, 단계별 추적 로그,
 문맥 8K→2K · 사진 긴 변 1280→768 로 메모리를 줄였습니다.
 
+**2.1.3 은 그 다음 문턱을 넘습니다** — `Expect rustls-platform-verifier to be initialized`
+로 멈추던 자리입니다. 4B 를 올리면 mistral.rs 가 GGUF 머리말로 원본 모델을 찾아 Hugging Face 에
+곁파일(`config.json`·`tokenizer.json`)을 물어보고, 그 HTTPS 의 인증서 검증은
+`rustls-platform-verifier` 가 하는데 — 안드로이드에서는 **JVM·Context 를 먼저 넘겨 주지 않으면**
+검증하는 순간 panic 합니다. 이제 앱이 뜰 때·모델을 올리기 직전에 Context 를 넘겨 둡니다
+(`NativeVlm.initContext` → `dgv_init_android` → `init_with_env`). 짝이 되는 Kotlin AAR
+(`org.rustls:rustls-platform-verifier:0.2.0`)도 넣었고, R8 이 그 클래스를 지우지 않게 keep 규칙을 두었습니다.
+
 ```
 사진 ─ 확대(작은 도면 2~3배) ─ 누끼 ─ 그래프(상자·기호·배관 웨이포인트)
      ─ Transformer 뇌(종류·방향·매체) ─ 계통(루프) ─ 재작도 + 흐르는 펄스
@@ -26,7 +34,7 @@
 
 ## 받기
 
-- **APK**: `Diagrams-Brain-2.1.2-signed.apk` (versionCode 10 · arm64-v8a · 서명됨 · v2+v3) — 채팅으로 받아 폰에 설치
+- **APK**: `Diagrams-Brain-2.1.3-signed.apk` (versionCode 11 · arm64-v8a · 서명됨 · v2+v3) — 채팅으로 받아 폰에 설치
   (GitHub Actions 가 Releases 에 올리는 APK 는 서명키 비밀값이 없으면 **서명 없이** 나와 폰에 설치되지 않습니다 — 로컬 서명본을 쓰세요)
 - **자동 빌드**: `.github/workflows/build-apk.yml` — GitHub Actions 에서 엔진 시험 + arm64 `.so` +
 vlm(4B 런타임) + 서명 APK 를 만들어 Release 에 올립니다 (vlm 단계가 실패해도 APK 는 나옵니다).
@@ -42,8 +50,42 @@ vlm(4B 런타임) + 서명 APK 를 만들어 Release 에 올립니다 (vlm 단�
 - v1.1.2 미리보기: `diagrams-v112-preview-lines.png`, `diagrams-v112-elec-screen.png`, 실제 도면 3장
   `diagrams-v112-elec-test.png` · `diagrams-v112-hvac-test.png` · `diagrams-v112-ash-test.png`
 
-## 2.1.2 — `4B로 읽기` 를 누르면 앱이 튕기던 문제(패닉·스택·메모리)
+## 2.1.3 — `Expect rustls-platform-verifier to be initialized`
 
+증상: `4B로 읽기` 를 누르면 앱은 안 튕기지만(2.1.2 의 catch_unwind),
+`모델 오류: 네이티브 패닉: Expect rustls-platform-verifier to be initialized
+(rustls-platform-verifier-0.7.1/src/android.rs:90) · step 3` 으로 멈춥니다.
+
+원인(크레이트 소스로 확인):
+
+- `hf-hub` 의 `rustls-tls` → `reqwest/rustls` → reqwest **0.13.5** 는 인증서 검증기를
+  `rustls-platform-verifier` 로 만듭니다(`Client` 를 만들 때). 안드로이드에서는 그 검증기가
+  **JVM·Context 를 먼저 받아 둬야** 하고, 아니면 검증하는 순간 `global()` 의
+  `.expect(...)` (android.rs:90) 에서 panic 합니다.
+- 그 검증을 실제로 부르는 곳은 `GGUFLoader::infer_multimodal_asset_paths` 입니다 —
+  비전 GGUF(`mmproj` 있음) 는 `config.json`/`preprocessor_config.json`/`processor_config.json`/
+  `tokenizer.json` 이 모델 폴더에 없으면 **GGUF 머리말로 원본 모델을 찾아 HF 에 물어봅니다**
+  (`list_repo_files`). `qwen35` 는 `Synthesized` 가 아니라 `Resolve` 라 `config_missing = true`
+  → 이 요청이 실패하면 로드를 포기합니다. 그래서 "네트워크를 끄는" 우회는 안 됩니다.
+- 0.7.1 의 입구는 `init_with_env(&mut Env, JObject)` 입니다(`init_hosted` 는 0.7.1 에 없습니다).
+  `jni` 0.22.4 를 쓰고, `JObject::from_raw` 가 `&Env` 를 받습니다.
+
+고친 것:
+
+| 자리 | 무엇을 |
+|---|---|
+| `vlm/src/lib.rs` | `dgv_init_android(env, context)` — `Once`/원자값으로 멱등, `catch_unwind` 로 panic 차단, `dgv_version()` 20103, 추적 로그에 `tls:` 한 줄 |
+| `vlm/jni_shim.c` | `Java_com_hsh_diagrambrain_NativeVlm_initContext(JNIEnv*, jclass, jobject)` |
+| `Native.kt` | `private external fun initContext(context)` + 감싼 `prepareTls(context)`(옛 .so 면 false) |
+| `Engine.kt` | `AppState.init()` 에서 한 번, `runOnDeviceVision()` 의 `load()` 직전에 또 한 번(멱등) |
+| `settings.gradle.kts` / `app/build.gradle.kts` | `org.rustls:rustls-platform-verifier:0.2.0` (rustls 의 GitHub maven-archive) |
+| `app/proguard-rules.pro` | `-keep, includedescriptorclasses class org.rustls.platformverifier.** { *; }` |
+| `vlm/Cargo.toml` | `rustls-platform-verifier = "0.7.1"`, `jni = "0.22"`, `with_token_source(TokenSource::None)` |
+
+모델 창에는 `TLS 인증서 검증: 준비됨` / `준비 안 됨` 한 줄이 뜨고,
+`vlm_last_trace.log` 에는 `tls: ok` 처럼 남습니다 — 다음에 또 멈추면 그 두 곳으로 갈라 볼 수 있습니다.
+
+## 2.1.2 — `4B로 읽기` 를 누르면 앱이 튕기던 문제(패닉·스택·메모리)
 증상: 2.1.1 에서 `No home directory.` 는 지나갔지만, `4B로 읽기` 를 누르면 **오류 문장도 없이
 앱이 그대로 꺼졌습니다**(사용자 확인: "4B 누르니까."). 원인은 셋이 겹쳐 있었습니다.
 

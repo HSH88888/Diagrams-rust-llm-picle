@@ -1168,6 +1168,16 @@ internal fun ModelPanel(state: AppState, onDismiss: () -> Unit) {
                     fontSize = 10.sp,
                     color = if (state.vlmAvailable) Color(0xFF146C43) else Color(0xFF8A4B00),
                 )
+                // v2.1.3 — 모델을 올릴 때 Hugging Face 에 곁파일을 묻는다. 그 HTTPS 인증서 검증이
+                //   켜졌는지 정직하게 적어 둔다(안 켜지면 예전처럼 네이티브 패닉으로 멈춘다).
+                if (state.vlmAvailable) {
+                    Text(
+                        if (state.vlmTlsReady) "TLS 인증서 검증: 준비됨"
+                        else "TLS 인증서 검증: 준비 안 됨 — 모델을 올릴 때 패닉할 수 있습니다",
+                        fontSize = 10.sp,
+                        color = if (state.vlmTlsReady) Color(0xFF146C43) else Color(0xFFB3261E),
+                    )
+                }
             }
         }
 

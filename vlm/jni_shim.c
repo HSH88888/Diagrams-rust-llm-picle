@@ -7,6 +7,7 @@
 
 int32_t dgv_version(void);
 int32_t dgv_load(const char *dir);
+int32_t dgv_init_android(void *env, void *context);
 uint8_t *dgv_last_error(int32_t *out_len);
 uint8_t *dgv_state(int32_t *out_len);
 uint8_t *dgv_ask(const uint8_t *rgba, int32_t w, int32_t h, const char *prompt, int32_t *out_len);
@@ -47,6 +48,15 @@ JNIEXPORT jint JNICALL
 Java_com_hsh_diagrambrain_NativeVlm_version(JNIEnv *env, jclass cls) {
     (void) env; (void) cls;
     return (jint) dgv_version();
+}
+
+/* v2.1.3 — 안드로이드 인증서 검증(rustls-platform-verifier)을 켜는 문.
+ * JNIEnv 와 Context(android.content.Context)를 그대로 Rust 에 넘긴다.
+ * 0 = 성공, -1 = 실패(까닭은 lastError()). */
+JNIEXPORT jint JNICALL
+Java_com_hsh_diagrambrain_NativeVlm_initContext(JNIEnv *env, jclass cls, jobject context) {
+    (void) cls;
+    return (jint) dgv_init_android((void *) env, (void *) context);
 }
 
 JNIEXPORT jint JNICALL

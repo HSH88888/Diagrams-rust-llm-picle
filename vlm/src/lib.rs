@@ -1,4 +1,4 @@
-//! Diagram Brain v2.1.2 — 2단계 비전 판독 런타임 (Qwen3.5-4B · mistral.rs)
+//! Diagram Brain v2.1.3 — 2단계 비전 판독 런타임 (Qwen3.5-4B · mistral.rs)
 //!
 //! **이 크레이트는 이 저장소의 기본 빌드에 들어가지 않는다.** 만든 환경
 //! (프로세스당 메모리 2GiB)에서는 mistralrs-core 를 컴파일할 수 없어서
@@ -12,7 +12,27 @@
 //!     를 CPU 로 올린다. 0 = 성공, 그 밖은 오류 코드.
 //!   * `dgv_ask(rgba, w, h, prompt)` — 사진 + 판독 지시문 → 모델 답(UTF-8 JSON 문자열).
 //!     앱은 이 답을 `dg_analyze_vision` 에 그대로 넘겨 1단계 선 위에 앉힌다.
+//!   * `dgv_init_android(env, context)` — 안드로이드 TLS(인증서 검증)를 켠다. 앱이
+//!     `NativeVlm.initContext(context)` 로 **모델을 올리기 전에** 한 번 부른다.
 //!   * `dgv_free(ptr, len)`, `dgv_state()` — 메모리 해제·상태.
+//!
+//! ── v2.1.3: `4B로 읽기` 가 `Expect rustls-platform-verifier to be initialized` 로 멈추던 문제 ──
+//!
+//! 4B 를 올리면 mistral.rs 가 **GGUF 머리말로 원본 모델 이름을 찾아** Hugging Face 에
+//! `config.json`·`tokenizer.json` 같은 곁파일을 물어본다(비전 GGUF 는 이 경로가 꼭 지나간다).
+//! 그 HTTP 는 hf-hub → reqwest 0.13 이고, reqwest 0.13 은 인증서 검증을
+//! `rustls-platform-verifier` 에 맡긴다. 그 크레이트는 안드로이드에서 **JVM 과 Context 를
+//! 먼저 받아 두지 않으면** 검증하는 순간 panic 한다:
+//!
+//! ```text
+//! Expect rustls-platform-verifier to be initialized
+//!   (rustls-platform-verifier-0.7.1/src/android.rs:90)
+//! ```
+//!
+//! 그래서 0.7.1 이 실제로 내놓은 API(`android::init_with_env`)를 그대로 쓴다 —
+//! 0.7.1 에는 `init_hosted` 가 없다(그 이름은 옛 0.5 이하 문서의 것). 초기화는
+//! `Once`(원자 값)로 감싸 여러 번 불러도 한 번만 하고, panic 은 `catch_unwind` 로
+//! 잡아 **앱을 죽이지 않고 -1 로 돌려준다.**
 //!
 //! ── v2.1.2: 폰에서 `4B로 읽기` 를 누르면 앱이 그냥 꺼지던 문제 ──────────
 //!
@@ -30,11 +50,11 @@
 
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Mutex, MutexGuard, Once, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use mistralrs::{GgufModelBuilder, MultimodalMessages, TextMessageRole};
+use mistralrs::{GgufModelBuilder, MultimodalMessages, TextMessageRole, TokenSource};
 
 pub const MODEL_FILE: &str = "Qwen3.5-4B-Q4_K_M.gguf";
 pub const MMPROJ_FILE: &str = "mmproj-F16.gguf";
@@ -148,7 +168,7 @@ fn stamp() -> String {
 fn trace_begin(dir: &str, op: &str) {
     *lock_or_recover(trace_dir_slot()) = Some(dir.to_string());
     let head = format!(
-        "--- {} {} start (runtime v2.1.2 · maxEdge {MAX_EDGE} · maxContext {MAX_CONTEXT}) ---\n",
+        "--- {} {} start (runtime v2.1.3 · maxEdge {MAX_EDGE} · maxContext {MAX_CONTEXT}) ---\n",
         stamp(),
         op
     );
@@ -227,6 +247,82 @@ fn install_panic_hook() {
             prev(info);
         }));
     });
+}
+
+/* ── 안드로이드 TLS 초기화 (v2.1.3) ─────────────────────────────────
+ * reqwest 0.13(hf-hub 경유)은 인증서 검증을 rustls-platform-verifier 에 맡긴다.
+ * 그 크레이트는 안드로이드에서 JVM·Context 를 먼저 받아 두지 않으면 검증하는 순간
+ * `Expect rustls-platform-verifier to be initialized` 로 panic 한다.
+ * 그래서 앱이 Context 를 들고 들어오는 문(JNI 다리)에서 한 번 초기화해 둔다.
+ *
+ * 0 = 아직 안 했다, 1 = 성공, -1 = 실패(다시 시도하지 않는다)
+ */
+static TLS_INIT: AtomicI32 = AtomicI32::new(0);
+
+/// 안드로이드에서 `NativeVlm.initContext(context)` 가 부른다.
+///
+/// * 여러 번 불러도 실제 초기화는 **한 번만** 한다(이미 했으면 그 결과를 그대로 돌려준다).
+/// * panic 은 `catch_unwind` 로 잡아 -1 로 돌려준다 — JNI 경계로 panic 이 넘어가면
+///   그 자리에서 프로세스가 죽기 때문이다.
+/// * 0 = 성공, -1 = 실패(까닭은 `dgv_last_error()`).
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "C" fn dgv_init_android(env: *mut std::ffi::c_void, context: *mut std::ffi::c_void) -> i32 {
+    install_panic_hook();
+    let prev = TLS_INIT.load(Ordering::SeqCst);
+    if prev != 0 {
+        return if prev > 0 { 0 } else { -1 };
+    }
+    let rc = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        init_android_tls(env, context)
+    }))
+    .unwrap_or(-1);
+    TLS_INIT.store(if rc == 0 { 1 } else { -1 }, Ordering::SeqCst);
+    rc
+}
+
+#[cfg(target_os = "android")]
+fn init_android_tls(env: *mut std::ffi::c_void, context: *mut std::ffi::c_void) -> i32 {
+    if env.is_null() || context.is_null() {
+        set_last_error("TLS 초기화: JNIEnv 또는 Context 가 비어 있습니다".to_string());
+        return -1;
+    }
+    // 0.7.1 의 입구는 `init_with_env(&mut Env, JObject)` 다(init_hosted 는 없다).
+    let mut unowned = unsafe { jni::EnvUnowned::from_raw(env as *mut jni::sys::JNIEnv) };
+    let raw = context as jni::sys::jobject;
+    let outcome = unowned
+        .with_env(|e| {
+            let ctx = unsafe { jni::objects::JObject::from_raw(e, raw) };
+            rustls_platform_verifier::android::init_with_env(e, ctx)
+        })
+        .into_outcome();
+    match outcome {
+        jni::Outcome::Ok(()) => 0,
+        jni::Outcome::Err(err) => {
+            set_last_error(format!("TLS 초기화 실패: {err}"));
+            -1
+        }
+        jni::Outcome::Panic(_) => {
+            set_last_error("TLS 초기화 중 네이티브 패닉".to_string());
+            -1
+        }
+    }
+}
+
+/// 안드로이드가 아닌 곳(호스트 시험)에서는 할 일이 없다.
+#[cfg(not(target_os = "android"))]
+#[no_mangle]
+pub extern "C" fn dgv_init_android(_env: *mut std::ffi::c_void, _context: *mut std::ffi::c_void) -> i32 {
+    0
+}
+
+/// 추적 로그에 남길 TLS 상태 한 마디.
+fn tls_state_text() -> &'static str {
+    match TLS_INIT.load(Ordering::SeqCst) {
+        1 => "ok",
+        -1 => "실패 — 네트워크 인증서 검증이 panic 할 수 있습니다",
+        _ => "없음 — 앱이 initContext 를 부르지 않았습니다(네트워크 인증서 검증 시 panic)",
+    }
 }
 
 /* ── 모델 상태 ─────────────────────────────────────────────────────── */
@@ -326,6 +422,8 @@ pub fn load(dir: &str) -> i32 {
     // 모델 폴더를 HOME 으로 삼아 캐시 자리를 미리 만든다.
     trace_line("step 1: prepare_env");
     prepare_env(dir);
+    // v2.1.3 — 안드로이드 TLS. 비전 GGUF 는 HF 에 곁파일을 물어보므로 이 상태가 중요하다.
+    trace_line(&format!("tls: {}", tls_state_text()));
 
     let dir_owned = dir.to_string();
     let res = run_guarded("vlm-load", move || load_inner(dir_owned));
@@ -407,6 +505,9 @@ impl GgubBuilder {
         let model = GgufModelBuilder::new(dir.clone(), vec![MODEL_FILE])
             // 비전 타워(mmproj) — 이것이 있어야 사진을 읽는다
             .with_mmproj_files(vec![MMPROJ_FILE])
+            // v2.1.3 — 이 폰 런타임은 토큰 없이 공개 모델만 본다.
+            //   (CacheToken 이면 $HOME/.cache/huggingface/token 을 뒤져 '없다' 경고를 남긴다)
+            .with_token_source(TokenSource::None)
             .with_max_edge(MAX_EDGE)
             .with_force_cpu()
             // 한 번에 한 질문만 — KV 캐시를 늘리지 않는다
@@ -521,7 +622,7 @@ fn leak(mut v: Vec<u8>, out_len: *mut i32) -> *mut u8 {
 
 #[no_mangle]
 pub extern "C" fn dgv_version() -> i32 {
-    20102
+    20103
 }
 
 #[no_mangle]

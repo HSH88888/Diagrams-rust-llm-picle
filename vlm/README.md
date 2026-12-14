@@ -39,9 +39,36 @@ NativeVlm.load(dir)        → 0 성공    (dir 안의 Qwen3.5-4B-Q4_K_M.gguf + 
                              -3 다른 스레드가 이미 올리는 중
                              -4 panic  (catch_unwind 가 잡음 — 앱은 죽지 않는다)
                              -5 8MB 스레드를 만들지 못함
+NativeVlm.initContext(ctx) → 0 성공 / -1 실패 (v2.1.3 — 안드로이드 TLS 초기화, 멱등)
 NativeVlm.ask(rgba,w,h,p)  → 모델 답(UTF-8, JSON) | {"error":…}
 NativeVlm.state()          → {"loaded":1,"loading":0,"model":"Qwen3.5-4B","quant":"Q4_K_M","maxEdge":768,"maxContext":2048,"stackMb":8,"device":"cpu"}
 ```
+
+### 안드로이드 TLS (v2.1.3)
+
+`4B로 읽기` 가 이 문장으로 멈추던 문제를 고쳤다:
+
+```
+Expect rustls-platform-verifier to be initialized (rustls-platform-verifier-0.7.1/src/android.rs:90)
+```
+
+원인: 4B 를 올리면 mistral.rs 가 **GGUF 머리말로 원본 모델을 찾아** Hugging Face 에
+`config.json`·`tokenizer.json` 같은 곁파일을 물어본다(비전 GGUF 는 이 길을 꼭 지난다).
+그 HTTP 는 hf-hub → reqwest 0.13 이고, reqwest 0.13 은 인증서 검증을
+`rustls-platform-verifier` 에 맡긴다. 그 크레이트는 안드로이드에서 **JVM·Context 를
+먼저 받아 두지 않으면** 검증하는 순간 panic 한다.
+
+고친 방법:
+
+| 자리 | 무엇을 |
+|---|---|
+| `vlm/src/lib.rs` | `dgv_init_android(env, context)` → `rustls_platform_verifier::android::init_with_env(&mut Env, JObject)` (0.7.1 의 실제 API. `init_hosted` 는 0.7.1 에 없다). `Once`/원자값으로 멱등, `catch_unwind` 로 panic 차단 |
+| `vlm/jni_shim.c` | `Java_com_hsh_diagrambrain_NativeVlm_initContext` |
+| `Native.kt` | `NativeVlm.initContext(context)` + 감싼 `prepareTls(context)` |
+| `Engine.kt` | `AppState.init()` 에서 한 번, `load()` 직전에 또 한 번(멱등) |
+| `app/build.gradle.kts` · `settings.gradle.kts` | Kotlin 짝 AAR `org.rustls:rustls-platform-verifier:0.2.0` (rustls 의 GitHub maven-archive) |
+| `app/proguard-rules.pro` | R8 이 JNI 로만 불리는 검증기 클래스를 지우지 않게 keep |
+| `vlm/Cargo.toml` | `rustls-platform-verifier = "0.7.1"`, `jni = "0.22"` |
 
 ### 단계 추적 로그 (v2.1.2)
 

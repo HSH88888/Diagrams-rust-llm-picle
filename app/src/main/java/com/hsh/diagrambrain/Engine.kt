@@ -92,6 +92,15 @@ class AppState(private val context: Context) {
     var vision by mutableStateOf<VisionInfo?>(null)
     /** 4B 온디바이스 런타임이 이 빌드에 있는가 */
     val vlmAvailable: Boolean = NativeVlm.available
+    /**
+     * v2.1.3 — 안드로이드 인증서 검증(rustls-platform-verifier)이 켜졌는가.
+     *
+     * 4B 로드는 mistral.rs 가 Hugging Face 에 곁파일을 몰어보는 길을 지난다. 그 HTTPS 의
+     * 인증서 검증은 Context 를 미리 받아 둔 크레이트만 할 수 있어서, 앱이 뜰 때 넘겨 둔다.
+     * (안 되면 모델 단계는 panic 하고 앱화면에는 `모델 오류: 네이티브 패닉…` 이 뜼다)
+     */
+    var vlmTlsReady by mutableStateOf(false)
+        private set
     var vlmLoaded by mutableStateOf(false)
     var vlmBusy by mutableStateOf(false)
     /**
@@ -118,6 +127,8 @@ class AppState(private val context: Context) {
         learnCount = runCatching { File(learnPath).readLines().count { it.isNotBlank() } }.getOrDefault(0)
         // v2.1.1 — 4B 런타임이 쓸 HOME·캐시 자리를 앱이 뜨는 순간 마련해 둔다
         ModelEnv.prepare(modelDir)
+        // v2.1.3 — 안드로이드 인증서 검증을 켠다(모델을 올리기 훨씬 전에, 한 번)
+        vlmTlsReady = NativeVlm.prepareTls(context)
         refreshModelState()
         // v2.1.2 — 지난 실행이 4B 로드 도중 끊겼는지 (앱이 강제 종료되었으면 여기 남아 있다)
         refreshVlmTrace()
@@ -250,6 +261,10 @@ class AppState(private val context: Context) {
                     post { vlmBusy = false; fail("모델 폴더에 쓸 수 없습니다: $modelDir") }
                     return@Thread
                 }
+                // v2.1.3 — 모델을 올리기 **직전**에 한 번 더 확인한다(멱등 — 이미 켰으면 그대로).
+                //   이게 없으면 mistral.rs 가 HF 에 곁파일을 묻는 순간 네이티브 패닉이 난다.
+                val tls = NativeVlm.prepareTls(context)
+                post { vlmTlsReady = tls }
                 val rc = runCatching { NativeVlm.load(modelDir) }.getOrDefault(-9)
                 if (rc != 0) {
                     // v2.1.0 — "코드 -1" 대신 런타임이 남긴 진짜 오류를 보여 준다

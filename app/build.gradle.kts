@@ -12,8 +12,8 @@ android {
         applicationId = "com.hsh.diagrambrain"
         minSdk = 26
         targetSdk = 34
-        versionCode = 10
-        versionName = "2.1.2"
+        versionCode = 11
+        versionName = "2.1.3"
         resourceConfigurations += listOf("ko", "en")
         // 엔진(.so)은 폰(arm64)에만 싣는다
         ndk { abiFilters += listOf("arm64-v8a") }
@@ -38,6 +38,8 @@ android {
         getByName("release") {
             isMinifyEnabled = true
             isShrinkResources = true
+            // R8 은 JNI 호출을 볼 수 없다 — 인증서 검증 클래스(org.rustls.platformverifier)를
+            // 지우지 못하게 proguard-rules.pro 에 keep 규칙을 둔다(v2.1.3).
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // 서명키는 저장소에 올리지 않는다. 키가 없는 곳(자동 빌드)에서는 서명 없이 빌드한다
             if (file("diagram-brain.keystore").exists()) signingConfig = signingConfigs.getByName("dgb")
@@ -86,6 +88,16 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
+    /**
+     * v2.1.3 — rustls-platform-verifier 의 **Kotlin 쪽 짝**.
+     *
+     * Rust 크레이트(rustls-platform-verifier 0.7.1)는 안드로이드에서 인증서 검증을 할 때
+     * `org.rustls.platformverifier.CertificateVerifier` 클래스를 JNI 로 부른다. 그것이
+     * 이 AAR 안에 있다. 버전은 Cargo 쪽 짐크레이트 `rustls-platform-verifier-android` 와
+     * 같아야 해서(0.2.0) 손으로 적어 둔다 — 올릴 때는 vlm/Cargo.lock 의 그 값을 보면 된다.
+     * (배포처: rustls 프로젝트의 GitHub 마우픈 — settings.gradle.kts 에 저장소를 넣었다)
+     */
+    implementation("org.rustls:rustls-platform-verifier:0.2.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation(bom)

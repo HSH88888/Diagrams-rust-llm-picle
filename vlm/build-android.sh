@@ -109,4 +109,14 @@ else
     echo "!! 경고: 단계 표시가 없습니다 — lib.rs 가 갱신되지 않았습니다"
     exit 1
 fi
+
+# ── v2.1.3 결과 확인 — TLS 초기화 문(JNI)이 정말 밖으로 나갔는지 심벌로 본다 ──────
+NM="$TC/llvm-nm"
+if [ -x "$NM" ] && "$NM" -D --defined-only "$OUT/libdiagramvlm.so" | grep -q "Java_com_hsh_diagrambrain_NativeVlm_initContext"; then
+    echo "==> 확인: TLS 초기화 심벌 있음 (NativeVlm_initContext · dgv_init_android)"
+else
+    echo "!! 경고: NativeVlm_initContext 심벌이 없습니다 — jni_shim.c/lib.rs 를 확인하세요"
+    exit 1
+fi
+
 echo "==> 완료: $OUT/libdiagramvlm.so  (이제 앱에서 4B 런타임이 켜집니다)"

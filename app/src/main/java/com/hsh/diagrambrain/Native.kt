@@ -47,6 +47,30 @@ object NativeVlm {
     external fun ask(rgba: ByteArray, w: Int, h: Int, prompt: String): String
 
     /**
+     * v2.1.3 — 안드로이드 인증서 검증(rustls-platform-verifier)을 켠다. 0 = 성공.
+     *
+     * 왜 필요한가: 4B 를 올리면 mistral.rs 가 GGUF 머리말로 원본 모델을 찾아
+     * Hugging Face 에 `config.json` 같은 곁파일을 물어본다. 그 HTTP(hf-hub → reqwest 0.13)는
+     * 인증서 검증을 `rustls-platform-verifier` 에 맡기는데, 그 크레이트는 **JVM·Context 를
+     * 먼저 받아 두지 않으면** 검증하는 순간 이렇게 panic 한다:
+     *
+     *     Expect rustls-platform-verifier to be initialized (android.rs:90)
+     *
+     * 그래서 앱이 뜰 때 한 번, 모델을 올리기 전에 또 한 번(멱등) Context 를 넘긴다.
+     * 이 함수는 private 이다 — JNI 이름은 `Java_com_hsh_diagrambrain_NativeVlm_initContext`.
+     */
+    private external fun initContext(context: android.content.Context): Int
+
+    /**
+     * v2.1.3 — 위 초기화를 감싸 앱이 죽지 않게 부른다.
+     * .so 가 이 함수를 아직 안 가진 옛 빌드여도(UnsatisfiedLinkError) false 만 돌려준다.
+     */
+    fun prepareTls(context: android.content.Context): Boolean {
+        if (!available) return false
+        return runCatching { initContext(context) == 0 }.getOrDefault(false)
+    }
+
+    /**
      * v2.1.0 — `load` 가 실패한 진짜 까닭(anyhow 오류 문자열).
      *
      * 예전에는 `load` 가 실패를 `-1` 로만 돌려줘서 화면에 "코드 -1" 밖에 쓸 수 없었다.
