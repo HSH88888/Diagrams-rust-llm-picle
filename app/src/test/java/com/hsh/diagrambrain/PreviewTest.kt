@@ -509,8 +509,39 @@ class PreviewTest {
         assertEquals(DmTone.OK, downloadTone(state.download))
     }
 
-    /* ── v2.1.0: 화면 99% 도면 + 초미니 서랍 ───────────────────────── */
+    /**
+     * v2.1.2 — `4B로 읽기` 를 누르면 앱이 문장 없이 튕기던 문제의 **기록 패널**.
+     *
+     * 안드로이드가 메모리 때문에 프로세스를 죽이면 Kotlin 에는 아무 예외도 오지 않으므로,
+     * 런타임이 남긴 추적 로그의 마지막 단계를 다음 실행에서 모델 창에 보여 준다.
+     * (실제로 강제 종료되었을 때 보이는 화면을 미리 그려 둔다)
+     */
+    @Test
+    fun modelDialogShowsCrashTrace() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val state = AppState(app)
+        state.init()
+        val crash = """
+            --- 21:30:00Z (epoch 1797251800) load start (runtime v2.1.2 · maxEdge 768 · maxContext 2048) ---
+            mem at start: MemAvailable:    2143352 kB
+            step 0: begin
+            step 1: prepare_env
+            step 2: tokio_rt
+            step 3: builder_start (Qwen3.5-4B-Q4_K_M.gguf · mmproj-F16.gguf · maxEdge 768 · maxContext 2048 · cpu)
+            mem before build: MemAvailable:    2143116 kB
+        """.trimIndent()
+        state.vlmTrace = VlmTraceLog.parse(crash)
+        assertTrue("끊긴 실행으로 읽혀야 합니다", state.vlmTrace!!.crashed)
+        render("diagrams-v212-model-crash.png") {
+            DiagramTheme {
+                androidx.compose.material3.Surface(color = androidx.compose.ui.graphics.Color(0xFFF2F4F8)) {
+                    ModelPanel(state, onDismiss = {})
+                }
+            }
+        }
+    }
 
+    /* ── v2.1.0: 화면 99% 도면 + 초미니 서랍 ───────────────────────── */
     /** 도면이 화면을 다 덮고, 아래에는 24dp 손잡이만 — 이 앱의 기본 화면 */
     @Test
     fun diagramFillsScreen() {

@@ -30,6 +30,8 @@
   (GitHub Actions 가 Releases 에 올리는 APK 는 서명키 비밀값이 없으면 **서명 없이** 나와 폰에 설치되지 않습니다 — 로컬 서명본을 쓰세요)
 - **자동 빌드**: `.github/workflows/build-apk.yml` — GitHub Actions 에서 엔진 시험 + arm64 `.so` +
 vlm(4B 런타임) + 서명 APK 를 만들어 Release 에 올립니다 (vlm 단계가 실패해도 APK 는 나옵니다).
+- **미리보기 (v2.1.2)**: `diagrams-v212-model-crash.png` — 지난 4B 로드가 도중에 끊겼을 때
+  모델 창이 보여 주는 단계 기록(「step 3: builder_start」에서 멈춤 + 마지막 6줄)
 - **미리보기 (v2.1.0)**: `diagrams-preview-v210.png` (99% 도면 — 손잡이만), `diagrams-preview-v210-drawer.png`
   (서랍을 열어 4B 회로 해석), `diagrams-preview-v210-landscape.png` (가로), `diagrams-preview-v210-error.png`
   (모델을 올리지 못했을 때 진짜 오류 문장)
