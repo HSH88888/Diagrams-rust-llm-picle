@@ -16,6 +16,37 @@ import java.io.File
 import java.nio.ByteBuffer
 import kotlin.math.min
 
+/**
+ * v2.1.1 — 안드로이드 프로세스에는 `HOME` 이 없다.
+ *
+ * 4B 런타임(mistral.rs)은 `dirs::home_dir()` · hf-hub 캐시 · 임시 폴더를 찾는데,
+ * 폰에서는 그것들이 모두 없어서 `모델 오류: No home directory.` 로 죽었다.
+ * `Os.setenv` 는 프로세스의 C `environ` 을 그대로 바꾸고, `libdiagramvlm.so`
+ * (Rust `std::env::var`)는 그 environ 을 직접 읽으므로, 앱 쪽에서 넣어 주면
+ * Rust 를 다시 빌드하지 않아도 런타임이 곧바로 본다.
+ */
+object ModelEnv {
+    /** 런타임이 찾는 자리들 — HOME 아래에 두고 전부 미리 만들어 둔다. */
+    fun prepare(modelDir: String): Boolean = runCatching {
+        val home = File(modelDir).apply { mkdirs() }
+        require(home.isDirectory && home.canWrite()) { "모델 폴더에 쓸 수 없습니다: $modelDir" }
+        val h = home.absolutePath
+        val values = linkedMapOf(
+            "HOME" to h,
+            "HF_HOME" to File(home, ".hf").absolutePath,
+            "XDG_CACHE_HOME" to File(home, ".cache").absolutePath,
+            "XDG_DATA_HOME" to File(home, ".local/share").absolutePath,
+            "XDG_CONFIG_HOME" to File(home, ".config").absolutePath,
+            "TMPDIR" to File(home, ".tmp").absolutePath,
+        )
+        for ((key, path) in values) {
+            File(path).mkdirs()
+            android.system.Os.setenv(key, path, true) // true = 이미 있어도 덮어쓴다
+        }
+        true
+    }.getOrElse { false }
+}
+
 class AppState(private val context: Context) {
     /**
      * 보기 방식 — v2.1.0 부터는 **AI 흐름(2)** 이 기본이다.
@@ -24,7 +55,7 @@ class AppState(private val context: Context) {
      */
     var view by mutableStateOf(2) // 0 원본, 1 누끼, 2 AI 흐름
     var busy by mutableStateOf(false)
-    var status by mutableStateOf("사진을 고르거나 「샘플」에서 계통도를 고르세요")
+    var status by mutableStateOf("사진을 고르거나 카메라로 계통도를 찍으세요")
     /**
      * v2.1.0 — 화면에 띄워야 할 **오류**만 따로 담는다(없으면 null).
      * 예전에는 개발용 상태 줄이 늘 떠 있어 도면 자리를 먹었다. 이제는 오류일 때만
@@ -77,6 +108,8 @@ class AppState(private val context: Context) {
 
     fun init() {
         learnCount = runCatching { File(learnPath).readLines().count { it.isNotBlank() } }.getOrDefault(0)
+        // v2.1.1 — 4B 런타임이 쓸 HOME·캐시 자리를 앱이 뜨는 순간 마련해 둔다
+        ModelEnv.prepare(modelDir)
         refreshModelState()
     }
 
@@ -197,6 +230,11 @@ class AppState(private val context: Context) {
         status = "Qwen3.5-4B 가 도면을 읽는 중… (CPU · 처음엔 1~2분)"
         Thread {
             if (!vlmLoaded) {
+                // v2.1.1 — "No home directory." 방지: HOME·HF_HOME·XDG_*·TMPDIR 를 먼저 넣는다
+                if (!ModelEnv.prepare(modelDir)) {
+                    post { vlmBusy = false; fail("모델 폴더에 쓸 수 없습니다: $modelDir") }
+                    return@Thread
+                }
                 val rc = runCatching { NativeVlm.load(modelDir) }.getOrDefault(-9)
                 if (rc != 0) {
                     // v2.1.0 — "코드 -1" 대신 런타임이 남긴 진짜 오류를 보여 준다

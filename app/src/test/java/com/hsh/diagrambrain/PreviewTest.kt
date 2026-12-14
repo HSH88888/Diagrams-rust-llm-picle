@@ -509,21 +509,6 @@ class PreviewTest {
         assertEquals(DmTone.OK, downloadTone(state.download))
     }
 
-    /** 샘플 창 — 상단 메뉴 대신 한 창에서 4종을 고른다 */
-    @Test
-    fun sampleDialogScreen() {
-        val app = org.robolectric.RuntimeEnvironment.getApplication()
-        val state = AppState(app)
-        state.init()
-        render("diagrams-v200-samples.png") {
-            DiagramTheme {
-                androidx.compose.material3.Surface(color = androidx.compose.ui.graphics.Color(0xFFF2F4F8)) {
-                    SamplePanel(onDismiss = {}, onPick = {})
-                }
-            }
-        }
-    }
-
     /* ── v2.1.0: 화면 99% 도면 + 초미니 서랍 ───────────────────────── */
 
     /** 도면이 화면을 다 덮고, 아래에는 24dp 손잡이만 — 이 앱의 기본 화면 */

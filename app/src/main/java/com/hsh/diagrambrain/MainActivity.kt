@@ -124,7 +124,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             DiagramTheme { DiagramApp(state) }
         }
-        // 첫 화면에 샘플 계통도를 바로 보여 준다(엔진이 살아 있으면)
+        // 첫 화면에 도면 한 장(엔진 샘플)을 바로 보여 준다(엔진이 살아 있으면)
         if (NativeBrain.available && NativeBrain.selftest() == 1) {
             state.loadSample(0)
         }
@@ -136,7 +136,6 @@ class MainActivity : ComponentActivity() {
 fun DiagramApp(state: AppState) {
     val context = LocalContext.current
     val activity = context.findActivity()
-    var samplesOpen by remember { mutableStateOf(false) }
     var modelOpen by remember { mutableStateOf(false) }
     var nodeSheet by remember { mutableStateOf<DiagNode?>(null) }
     var edgeSheet by remember { mutableStateOf<DiagEdge?>(null) }
@@ -263,18 +262,7 @@ fun DiagramApp(state: AppState) {
         BottomDrawer(
             state = state,
             onRead = { state.runOnDeviceVision() },
-            onSamples = { samplesOpen = true },
             onModel = { modelOpen = true },
-        )
-    }
-
-    if (samplesOpen) {
-        SampleDialog(
-            onDismiss = { samplesOpen = false },
-            onPick = { i ->
-                state.loadSample(i)
-                samplesOpen = false
-            },
         )
     }
 
@@ -377,7 +365,6 @@ private fun TopControls(
 private fun BoxScope.BottomDrawer(
     state: AppState,
     onRead: () -> Unit,
-    onSamples: () -> Unit,
     onModel: () -> Unit,
 ) {
     var drag by remember { mutableFloatStateOf(0f) }
@@ -446,7 +433,6 @@ private fun BoxScope.BottomDrawer(
             DrawerContent(
                 state = state,
                 onRead = onRead,
-                onSamples = onSamples,
                 onModel = onModel,
             )
         }
@@ -457,7 +443,6 @@ private fun BoxScope.BottomDrawer(
 private fun DrawerContent(
     state: AppState,
     onRead: () -> Unit,
-    onSamples: () -> Unit,
     onModel: () -> Unit,
 ) {
     val v = state.vision
@@ -557,7 +542,6 @@ private fun DrawerContent(
 
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("샘플 계통도", Modifier.clickable { onSamples() }, fontSize = 11.sp, color = Color(0xFF8FB6FF))
             Text("AI 모델 · 내려받기", Modifier.clickable { onModel() }, fontSize = 11.sp, color = Color(0xFF8FB6FF))
             Spacer(Modifier.weight(1f))
             Text(
@@ -1115,47 +1099,7 @@ private fun EdgeSheet(state: AppState, edge: DiagEdge, onClose: () -> Unit) {
     }
 }
 
-/* ── 창: 샘플 · 모델 ───────────────────────────────────────────────── */
-
-/** 4개 기본 샘플 — 상단 메뉴를 어지럽히지 않고 한 창에서 고른다. */
-@Composable
-internal fun SampleDialog(onDismiss: () -> Unit, onPick: (Int) -> Unit) {
-    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
-        Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface) {
-            SamplePanel(onDismiss, onPick)
-        }
-    }
-}
-
-/** 샘플 창의 내용 (시험에서 그대로 그려 본다). */
-@Composable
-internal fun SamplePanel(onDismiss: () -> Unit, onPick: (Int) -> Unit) {
-    Column(Modifier.padding(16.dp).width(300.dp)) {
-        Text("샘플 계통도", style = MaterialTheme.typography.titleMedium, fontSize = 15.sp)
-        Text("엔진에 들어 있는 4종 — 누르면 바로 읽습니다", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(8.dp))
-        listOf(
-            Triple("① 전기 수배전", "DS · PF · CB · CT · L1/L2/L3", 0),
-            Triple("② 설비·배관 P&ID", "펌프 · 밸브 · 탱크 · 열교환기", 1),
-            Triple("③ 제품·로직 블록도", "입력 · 처리 · 판단 · 출력", 2),
-            Triple("④ 공조설비", "냉동기 · 공조기 · 팬 · 덕트", 3),
-        ).forEach { (title, sub, idx) ->
-            Surface(
-                onClick = { onPick(idx) },
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-            ) {
-                Column(Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
-                    Text(title, fontSize = 13.sp)
-                    Text(sub, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-        TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text("닫기", fontSize = 12.sp) }
-    }
-}
+/* ── 창: AI 모델 ───────────────────────────────────────────────────── */
 
 /** 모델 · 2단계 판독 창. 런타임이 없는 빌드에서는 그 사실을 먼저 말한다. */
 @Composable

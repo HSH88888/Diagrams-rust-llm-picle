@@ -12,8 +12,8 @@ android {
         applicationId = "com.hsh.diagrambrain"
         minSdk = 26
         targetSdk = 34
-        versionCode = 8
-        versionName = "2.1.0"
+        versionCode = 9
+        versionName = "2.1.1"
         resourceConfigurations += listOf("ko", "en")
         // 엔진(.so)은 폰(arm64)에만 싣는다
         ndk { abiFilters += listOf("arm64-v8a") }

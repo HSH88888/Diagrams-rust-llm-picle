@@ -65,6 +65,10 @@ fn slot() -> &'static Mutex<Option<Runtime>> {
 /// 모델을 한 번만 올린다. 이미 올라 있으면 0.
 pub fn load(dir: &str) -> i32 {
     set_last_error(String::new());
+    // v2.1.1 — 안드로이드에는 HOME 이 없다.
+    // mistral.rs·hf-hub·dirs 가 "No home directory." 로 죽던 자리라,
+    // 모델 폴더를 HOME 으로 삼아 캐시 자리를 미리 만든다.
+    prepare_env(dir);
     let mut guard = match slot().lock() {
         Ok(g) => g,
         Err(_) => {
@@ -99,6 +103,34 @@ pub fn load(dir: &str) -> i32 {
             // anyhow 의 {:#} — "context: cause" 사슬을 한 줄로 이어 준다
             set_last_error(format!("{e:#}"));
             -1
+        }
+    }
+}
+
+/// v2.1.1 — 런타임이 찾는 홈·캐시·임시 폴더를 모델 폴더 아래에 만든다.
+///
+/// 앱(Kotlin)도 `Os.setenv` 로 같은 값을 넣지만, .so 를 다른 경로로 부르는 곳
+/// (시험·CLI)에서도 같게 동작하도록 Rust 에서 한 번 더 맡아 둔다.
+/// `set_var` 는 프로세스 전역이라 한 번만 넣으면 그 뒤 모든 호출이 본다.
+fn prepare_env(dir: &str) {
+    use std::path::PathBuf;
+    let home = PathBuf::from(dir);
+    if std::fs::create_dir_all(&home).is_err() {
+        return;
+    }
+    let mut pairs: Vec<(&str, PathBuf)> = vec![
+        ("HOME", home.clone()),
+        ("HF_HOME", home.join(".hf")),
+        ("XDG_CACHE_HOME", home.join(".cache")),
+        ("XDG_DATA_HOME", home.join(".local/share")),
+        ("XDG_CONFIG_HOME", home.join(".config")),
+        ("TMPDIR", home.join(".tmp")),
+    ];
+    for (key, path) in pairs.drain(..) {
+        let _ = std::fs::create_dir_all(&path);
+        let empty = std::env::var_os(key).map(|v| v.is_empty()).unwrap_or(true);
+        if empty {
+            std::env::set_var(key, &path);
         }
     }
 }
