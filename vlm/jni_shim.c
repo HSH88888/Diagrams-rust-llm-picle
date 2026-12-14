@@ -7,6 +7,7 @@
 
 int32_t dgv_version(void);
 int32_t dgv_load(const char *dir);
+uint8_t *dgv_last_error(int32_t *out_len);
 uint8_t *dgv_state(int32_t *out_len);
 uint8_t *dgv_ask(const uint8_t *rgba, int32_t w, int32_t h, const char *prompt, int32_t *out_len);
 void dgv_free(uint8_t *ptr, int32_t len);
@@ -55,6 +56,14 @@ Java_com_hsh_diagrambrain_NativeVlm_load(JNIEnv *env, jclass cls, jstring dir) {
     jint rc = dgv_load(d);
     if (dir != NULL) (*env)->ReleaseStringUTFChars(env, dir, d);
     return rc;
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_hsh_diagrambrain_NativeVlm_lastErrorNative(JNIEnv *env, jclass cls) {
+    (void) cls;
+    int32_t out_len = 0;
+    uint8_t *out = dgv_last_error(&out_len);
+    return utf8_string(env, out, out_len);
 }
 
 JNIEXPORT jstring JNICALL

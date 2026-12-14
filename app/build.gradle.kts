@@ -12,8 +12,8 @@ android {
         applicationId = "com.hsh.diagrambrain"
         minSdk = 26
         targetSdk = 34
-        versionCode = 7
-        versionName = "2.0.2"
+        versionCode = 8
+        versionName = "2.1.0"
         resourceConfigurations += listOf("ko", "en")
         // 엔진(.so)은 폰(arm64)에만 싣는다
         ndk { abiFilters += listOf("arm64-v8a") }
@@ -25,6 +25,9 @@ android {
             storePassword = "diagrambrain2026"
             keyAlias = "diagrambrain"
             keyPassword = "diagrambrain2026"
+            // v2 + v3 — 폰이 어느 쪽으로 검사해도 같은 키로 검증된다
+            enableV2Signing = true
+            enableV3Signing = true
         }
     }
 

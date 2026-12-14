@@ -1,12 +1,18 @@
-# 🧠 Rust LLM Diagram Brain 2.0.2
+# 🧠 Rust LLM Diagram Brain 2.1.0
 
 **순수 Rust(std만, 외부 크레이트 0개)로 읽는 계통도 뇌** — 사진을 넣으면 선을 눅여(누끼)
 상자·기호·**배관 폴리라인**을 뽑고, **진짜 Transformer Encoder**(학습된 25,785개 가중치)가
-부품 종류·흐름 방향·매체를 판단해 **계통 색으로 흐르는 애니메이션**과 깨끗한 재작도를 그립니다.
+부품 종류·흐름 방향·매체를 판단해 **계통 색으로 흐르는 애니메이션**을 그립니다.
 2.0.0 은 여기에 **2단계(비전 판독)** 를 더했습니다 — 판독 JSON 이 오면 실제 이름(DS·CB·L1·펌프…)과
 흐름 방향을 **1단계가 따라간 선 위에** 앉히고, 확인되지 않은 과검출 상자는 숨깁니다.
-2.0.2 는 판독에 **한국어 회로 해석**(`summary`)을 붙였습니다 — 「이 계통도가 무엇이고 흐름이 어떻게 되는지」를
-도면 바로 아래 **4B 회로 해석** 카드에 두세 문장으로 보여 줍니다.
+2.0.2 는 판독에 **한국어 회로 해석**(`summary`)을 붙였습니다.
+
+**2.1.0 은 화면을 도면에 내줍니다** — "화면 99% 도면 + 초미니 서랍형".
+탭(분석·편집 / 자동 재작도)과 `영역`·`+ 노드`·설명 줄을 모두 걷어 냈습니다.
+도면이 화면을 가득 채우고, 위에는 반투명 `사진` `카메라` `AI 모델` `⛶` 만 떠 있으며,
+아래에는 **24dp 손잡이(▲ 회로 해석)** 하나뿐입니다. 손잡이를 누르거나 끌어 올리면
+서랍이 열려 **4B 회로 해석 · 보기(원본/누끼/AI 흐름) · 재생·속도 · 계통 · 한 줄 요약**을 보여 줍니다.
+도면을 누르면 펄스가 멈추고/다시 흐르고, 두 손가락으로 확대·이동합니다.
 사람이 이름·종류·방향을 고치면 그 자리에서 뇌가 배워(`brain_learn.txt`) 다시 순위를 바꿉니다.
 
 ```
@@ -16,18 +22,40 @@
 
 ## 받기
 
-- **APK**: `diagrams-rust-llm-picle-2.0.2.apk` (versionCode 7 · arm64-v8a · 서명됨) — 채팅으로 받아 폰에 설치
-- **자동 빌드**: `docs/build-apk.yml` — GitHub Actions 에서 엔진 + vlm + 서명 APK 를 만들어 Release 에 올립니다
-  (`.github/workflows/` 에는 커밋하지 않습니다 — 저장소 토큰에 `workflows` 권한이 없어 푸시가 거부됩니다).
-  GitHub 웹 `Actions → New workflow` 에 이 파일 내용을 붙여 넣으면 그때부터 자동으로 돕니다.
-- **미리보기 (v2.0.2 회로 해석)**: `diagrams-v202-vision-summary.png` (세로 — 도면 아래 「4B 회로 해석」 카드),
-  `diagrams-v202-vision-summary-landscape.png` (가로 1:2 — 왼쪽 패널에 같은 카드)
+- **APK**: `Diagrams-Brain-2.1.0-signed.apk` (versionCode 8 · arm64-v8a · 서명됨 · v2+v3) — 채팅으로 받아 폰에 설치
+- **자동 빌드**: `.github/workflows/build-apk.yml` — GitHub Actions 에서 엔진 시험 + arm64 `.so` +
+vlm(4B 런타임) + 서명 APK 를 만들어 Release 에 올립니다 (vlm 단계가 실패해도 APK 는 나옵니다).
+- **미리보기 (v2.1.0)**: `diagrams-preview-v210.png` (99% 도면 — 손잡이만), `diagrams-preview-v210-drawer.png`
+  (서랍을 열어 4B 회로 해석), `diagrams-preview-v210-landscape.png` (가로), `diagrams-preview-v210-error.png`
+  (모델을 올리지 못했을 때 진짜 오류 문장)
 - **미리보기 (v2.0.1 모델 창)**: `diagrams-v201-model-running.png` (받는 중 — 전체·파일 막대와 MB/s),
   `diagrams-v201-model-failed.png` (실패 문구가 창 안에 남는다), `diagrams-v201-model-done.png` (완료)
 - **미리보기 (v2.0.0)**: `diagrams-v200-landscape.png` (가로 1:2), `diagrams-v200-vision.png`
   (2단계 판독이 따라간 선 위에 앉은 화면), `diagrams-v200-model.png` (모델 창), `diagrams-v200-samples.png` (샘플 창)
 - v1.1.2 미리보기: `diagrams-v112-preview-lines.png`, `diagrams-v112-elec-screen.png`, 실제 도면 3장
   `diagrams-v112-elec-test.png` · `diagrams-v112-hvac-test.png` · `diagrams-v112-ash-test.png`
+
+## 2.1.0 — 화면 99% 도면 + 초미니 서랍, 그리고 "코드 -1" 대신 진짜 오류
+
+1. **자동 재작도 탭을 없앴습니다** — 사용자 요구: "자동재작도 필요하지 않고 내가 올려준 사진에서 표현해 주는게 좋음."
+   `TabRow`·`RedrawTab`·`RedrawCanvas`·재작도 PNG/SVG 내보내기를 모두 걷어 냈습니다(엔진의 `redraw` 자체는 남겨 둠 —
+   JSON 계약·시험에 쓰이고, 분석 때 재작도 비트맵을 만들지 않아 분석이 더 빨라졌습니다).
+2. **개발자용 잔떼를 걷어 냈습니다** — `영역 (자동/전기/배관/로직)`, `+ 노드`, 보기 줄, 요약 줄, 상태 줄.
+   (`domainHint` 는 샘플을 읽을 때만 내부적으로 씁니다.)
+3. **화면 99% 도면** — `AnalyzeCanvas` 가 화면 전체를 덮습니다. 위에는 반투명 알약 셋(`사진` `카메라` `AI 모델`)
+   과 `⛶` 만 떠 있고, 나머지는 모두 도면입니다. 기본 보기는 **AI 흐름(2)** — 사진을 넣으면 바로 선과 펄스가 보입니다.
+4. **초미니 서랍** — 아래 24dp 손잡이(`▲ 회로 해석`). 누르거나 위로 끌면 열리고, 아래로 끌면 돌아갑니다.
+   서랍 안에 4B 회로 해석 / 보기(원본·누끼·AI 흐름) / 일시정지·1x·2x / 계통 칩 / 한 줄 요약이 모두 들어갑니다.
+5. **탭 조작** — 도면 빈 곳을 누르면 펄스가 멈추고/다시 흐릅니다. 선을 누르면 방향이 뒤집히고,
+   부품을 누르면 이름·종류를 고치는 시트가 열립니다. 두 손가락 확대·이동, 두 번 탭 1:1 은 그대로.
+6. **4B 오류를 그대로 보여 줍니다** — `vlm/src/lib.rs` 의 `load()` 가 실패를 `-1` 로만 돌려주던 것을 고쳐
+   anyhow 오류 전체를 `LAST_ERROR` 에 남기고 `dgv_last_error()` → `NativeVlm.lastError()` 로 꺼냅니다.
+   화면에는 `모델 오류: <진짜 오류>` 가 뜨고(예전엔 `코드 -1`), 런타임이 이 함수를 아직 안 가진 빌드여도
+   앱이 죽지 않게 Kotlin 쪽에서 감쌌습니다.
+7. **문맥 상한 8K** — `GgufModelBuilder::with_max_num_seqs(1)` 은 그대로 두고 `with_max_model_len(8192)` 를 더했습니다.
+   Qwen3.5-4B 의 native 문맥은 수십만 토큰이라 CPU 폰에서 KV 캐시로만 수 GB 를 잡을 수 있습니다.
+   (mistral.rs `3de766de` 의 `mistralrs/src/gguf.rs` 에 있는 메서드임을 원본에서 확인함.)
+8. **서명 v3 까지** — `enableV3Signing = true` (v2 + v3).
 
 ## 2.0.2 — 2단계 판독에 한국어 회로 해석 + 자동 빌드 워크플로
 

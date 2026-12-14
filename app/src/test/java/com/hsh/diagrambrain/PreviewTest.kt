@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -119,16 +120,17 @@ class PreviewTest {
         }
     }
 
+    /** v2.1.0 — 자동 재작도 탭은 없어졌다. 샘플 ④(공조설비)를 99% 도면으로 그린다. */
     @Test
-    fun redrawScreen() {
+    fun hvacSampleScreen99() {
         val app = org.robolectric.RuntimeEnvironment.getApplication()
         val state = AppState(app)
         state.init()
         state.loadSample(3)
         waitFor(state)
-        state.tab = 1
+        state.view = 2
         state.phase = 0.5f
-        render("diagrams-v110-preview-redraw.png") {
+        render("diagrams-v210-hvac-99.png") {
             DiagramTheme { DiagramApp(state) }
         }
     }
@@ -194,17 +196,18 @@ class PreviewTest {
         }
     }
 
-    /** v1.1.1 — 상자에 꼭 맞춘 재작도 화면(확대·이동 가능) */
+    /** v2.1.0 — 예전 "재작도" 화면 자리는 서랍을 연 99% 도면이 대신한다 */
     @Test
-    fun compactRedrawScreen() {
+    fun compactAnalyzeScreenDrawer() {
         val app = org.robolectric.RuntimeEnvironment.getApplication()
         val state = AppState(app)
         state.init()
         state.loadSample(3)
         waitFor(state)
-        state.tab = 1
+        state.view = 2
         state.phase = 0.5f
-        render("diagrams-v111-preview-redraw.png") {
+        state.drawerOpen = true
+        render("diagrams-v210-drawer-hvac.png") {
             DiagramTheme { DiagramApp(state) }
         }
     }
@@ -220,8 +223,8 @@ class PreviewTest {
         waitFor(state)
         state.view = 2
         state.phase = 0.42f
-        state.fullscreen = FullscreenTarget.ANALYZE
-        render("diagrams-v111-fullscreen.png") {
+        state.fullscreen = true
+        render("diagrams-v210-fullscreen.png") {
             DiagramTheme { DiagramApp(state) }
         }
     }
@@ -301,10 +304,10 @@ class PreviewTest {
 
     /* ── v2.0.0 ─────────────────────────────────────────────────────── */
 
-    /** 가로 화면 1:2 — 왼쪽 1/3 조작, 오른쪽 2/3 에 세로 끝까지 도면 */
+    /** v2.1.0 — 가로 화면도 한 장이다: 도면이 화면 전체, 위에는 사진·카메라·AI 모델만 */
     @Test
     @Config(sdk = [34], qualifiers = "ko-rKR-w914dp-h411dp-land-xhdpi")
-    fun landscapeSplitScreen() {
+    fun landscape99Screen() {
         val app = org.robolectric.RuntimeEnvironment.getApplication()
         val state = AppState(app)
         state.init()
@@ -317,7 +320,7 @@ class PreviewTest {
         assertEquals("왼쪽은 1/3 이어야 합니다", 304, left.toInt())
         assertEquals("오른쪽은 2/3 이어야 합니다", 609, right.toInt())
         assertTrue("오른쪽이 왼쪽의 두 배여야 합니다", right >= left * 1.99f)
-        render("diagrams-v200-landscape.png") {
+        render("diagrams-v210-landscape.png") {
             DiagramTheme { DiagramApp(state) }
         }
     }
@@ -406,12 +409,13 @@ class PreviewTest {
         assertTrue("부품이 상자에 앉지 않았습니다: ${v.matched}", v.matched >= 3)
         state.view = 2
         state.phase = 0.4f
-        render("diagrams-v202-vision-summary.png") {
+        state.drawerOpen = true
+        render("diagrams-v210-vision-drawer.png") {
             DiagramTheme { DiagramApp(state) }
         }
     }
 
-    /** v2.0.2 — 가로 1:2 화면에서는 왼쪽 패널에 같은 카드가 들어간다 */
+    /** v2.1.0 — 가로 화면에서도 서랍이 아래에서 올라와 해석을 보여 준다 */
     @Test
     @Config(sdk = [34], qualifiers = "ko-rKR-w914dp-h411dp-land-xhdpi")
     fun visionSummaryCardLandscapeScreen() {
@@ -426,7 +430,8 @@ class PreviewTest {
         assertTrue("회로 해석이 비었습니다", state.vision?.hasSummary == true)
         state.view = 2
         state.phase = 0.35f
-        render("diagrams-v202-vision-summary-landscape.png") {
+        state.drawerOpen = true
+        render("diagrams-v210-vision-landscape.png") {
             DiagramTheme { DiagramApp(state) }
         }
     }
@@ -517,6 +522,71 @@ class PreviewTest {
                 }
             }
         }
+    }
+
+    /* ── v2.1.0: 화면 99% 도면 + 초미니 서랍 ───────────────────────── */
+
+    /** 도면이 화면을 다 덮고, 아래에는 24dp 손잡이만 — 이 앱의 기본 화면 */
+    @Test
+    fun diagramFillsScreen() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val state = AppState(app)
+        state.init()
+        state.loadSample(0)
+        waitFor(state, 60000)
+        println("FILL view=${state.view} lines=${state.analysis?.lines?.size} playing=${state.playing}")
+        assertEquals("v2.1.0 기본 보기는 AI 흐름(2) 이어야 합니다", 2, state.view)
+        assertFalse("서랍은 기본으로 닫혀 있어야 합니다", state.drawerOpen)
+        state.phase = 0.35f
+        render("diagrams-v210-99.png") {
+            DiagramTheme { DiagramApp(state) }
+        }
+    }
+
+    /** 서랍을 열면 4B 회로 해석·보기·재생·계통이 한 창에 — 도면은 그대로 깔려 있다 */
+    @Test
+    fun drawerShowsSummary() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val state = AppState(app)
+        state.init()
+        state.loadSample(0)
+        waitFor(state, 60000)
+        val a0 = state.analysis ?: error("샘플 분석 실패")
+        state.applyVision(visionReply(a0, circuitSummary))
+        waitFor(state, 90000)
+        assertTrue("해석이 앉지 않았습니다", state.vision?.hasSummary == true)
+        state.drawerOpen = true
+        state.phase = 0.35f
+        render("diagrams-v210-drawer.png") {
+            DiagramTheme { DiagramApp(state) }
+        }
+    }
+
+    /**
+     * v2.1.0 — 모델을 올리지 못했을 때 **진짜 오류 문장**이 화면에 뜨는가.
+     * 예전에는 "코드 -1" 만 보였다(사용자가 사진으로 알려 준 그 화면).
+     */
+    @Test
+    fun modelErrorIsShownAsText() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val state = AppState(app)
+        state.init()
+        state.loadSample(0)
+        waitFor(state, 60000)
+        state.fail("모델 오류: failed to load model: cannot allocate memory for 32 blocks (2.7GB)")
+        assertTrue("오류 문장이 남지 않았습니다", state.error?.contains("모델 오류") == true)
+        render("diagrams-v210-model-error.png") {
+            DiagramTheme { DiagramApp(state) }
+        }
+        state.clearError()
+        assertEquals("지우면 사라져야 합니다", null, state.error)
+    }
+
+    /** 런타임 .so 가 없는 빌드에서도 lastError() 는 앱을 죽이지 않고 빈 문자열을 준다 */
+    @Test
+    fun lastErrorIsSafeWithoutRuntime() {
+        println("VLM available=${NativeVlm.available} lastError='${NativeVlm.lastError()}'")
+        assertTrue("lastError 가 문자열이어야 합니다", NativeVlm.lastError() is String)
     }
 
     private fun waitFor(state: AppState, timeoutMs: Long = 25000) {

@@ -1,18 +1,12 @@
 package com.hsh.diagrambrain
 
-import android.content.ContentValues
 import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.RectF
 import android.net.Uri
-import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -23,14 +17,23 @@ import java.nio.ByteBuffer
 import kotlin.math.min
 
 class AppState(private val context: Context) {
-    var tab by mutableStateOf(0)
-    var view by mutableStateOf(0) // 0 원본, 1 누끼, 2 AI 분석
+    /**
+     * 보기 방식 — v2.1.0 부터는 **AI 흐름(2)** 이 기본이다.
+     * 이 앱의 용도가 "올린 사진 위에 흐름을 알기 쉽게 그려 주는 것"이므로,
+     * 사진을 넣으면 곧바로 따라간 선과 흐르는 펄스가 보여야 한다.
+     */
+    var view by mutableStateOf(2) // 0 원본, 1 누끼, 2 AI 흐름
     var busy by mutableStateOf(false)
     var status by mutableStateOf("사진을 고르거나 「샘플」에서 계통도를 고르세요")
+    /**
+     * v2.1.0 — 화면에 띄워야 할 **오류**만 따로 담는다(없으면 null).
+     * 예전에는 개발용 상태 줄이 늘 떠 있어 도면 자리를 먹었다. 이제는 오류일 때만
+     * 도면 위에 작은 알약 하나로 뜨고, 눌러서 지울 수 있다.
+     */
+    var error by mutableStateOf<String?>(null)
     var source by mutableStateOf<Bitmap?>(null)
     var cutout by mutableStateOf<Bitmap?>(null)
     var analysis by mutableStateOf<Analysis?>(null)
-    var redrawBitmap by mutableStateOf<Bitmap?>(null)
     var selectedNode by mutableStateOf<DiagNode?>(null)
     var selectedEdge by mutableStateOf<DiagEdge?>(null)
     /** v1.1.2 — 종이에서 따라간 선 하나를 골라 방향을 뒤집을 수 있다 */
@@ -46,9 +49,10 @@ class AppState(private val context: Context) {
     var speed by mutableFloatStateOf(1f)
     var phase by mutableFloatStateOf(0f)
     var loopFocus by mutableStateOf<Int?>(null)
-    /** 지금 ⛶ 가로 전체화면으로 띄운 도면 (null 이면 일반 화면) */
-    var fullscreen by mutableStateOf<FullscreenTarget?>(null)
-    val redrawScale = 1.35f
+    /** 지금 ⛶ 가로 전체화면으로 띄운 도면 */
+    var fullscreen by mutableStateOf(false)
+    /** 아래 초미니 서랍이 열려 있는가(화면 시험에서도 그대로 연다) */
+    var drawerOpen by mutableStateOf(false)
 
     // ── v2.0.0: 2단계(비전) 판독 + 모델 내려받기 ──
     /** 판독 JSON — 있으면 다음 분석부터 2단계가 켜진다 */
@@ -112,7 +116,7 @@ class AppState(private val context: Context) {
         val plan = runCatching { ModelPlan.parse(NativeBrain.modelPlan(modelDir)) }.getOrNull()
         if (plan == null) {
             val msg = "내려받기 계획을 만들지 못했습니다 (엔진 응답 없음)"
-            status = msg
+            fail(msg)
             download = DownloadProgress(false, "", 0, 0, msg, outcome = DmOutcome.FAILED)
             return
         }
@@ -158,9 +162,10 @@ class AppState(private val context: Context) {
     fun applyVision(json: String) {
         val trimmed = json.trim()
         if (trimmed.isEmpty()) {
-            status = "판독 JSON 이 비어 있습니다"
+            fail("판독 JSON 이 비어 있습니다")
             return
         }
+        error = null
         visionText = trimmed
         status = "2단계(비전) 판독을 앉히는 중…"
         reanalyze()
@@ -178,13 +183,13 @@ class AppState(private val context: Context) {
      * 사진 → 지시문 → 모델 답(JSON) → 2단계 앉히기.
      */
     fun runOnDeviceVision() {
-        val buf = rgba ?: run { status = "먼저 도면을 불러오세요"; return }
+        val buf = rgba ?: run { fail("먼저 도면을 불러오세요"); return }
         if (!vlmAvailable) {
-            status = "이 빌드에는 4B 온디바이스 런타임이 없습니다 (vlm/README.md)"
+            fail("이 빌드에는 4B 온디바이스 런타임이 없습니다 (vlm/README.md)")
             return
         }
         if (modelState?.complete != true) {
-            status = "먼저 모델을 내려받으세요"
+            fail("먼저 모델(약 3.2GB)을 내려받으세요 · AI 모델 창")
             return
         }
         if (vlmBusy) return
@@ -194,9 +199,14 @@ class AppState(private val context: Context) {
             if (!vlmLoaded) {
                 val rc = runCatching { NativeVlm.load(modelDir) }.getOrDefault(-9)
                 if (rc != 0) {
+                    // v2.1.0 — "코드 -1" 대신 런타임이 남긴 진짜 오류를 보여 준다
+                    val why = NativeVlm.lastError().trim()
                     post {
                         vlmBusy = false
-                        status = "모델을 올리지 못했습니다 (메모리 부족?) · 코드 $rc"
+                        fail(
+                            if (why.isNotEmpty()) "모델 오류: $why"
+                            else "모델을 올리지 못했습니다 · 코드 $rc (오류 문구 없음)"
+                        )
                     }
                     return@Thread
                 }
@@ -207,10 +217,11 @@ class AppState(private val context: Context) {
             post {
                 vlmBusy = false
                 if (answer.isNullOrBlank()) {
-                    status = "모델이 답하지 못했습니다 (사진이 너무 크거나 메모리 부족)"
+                    fail("모델이 답하지 못했습니다 (사진이 너무 크거나 메모리 부족)")
                 } else if (answer.trimStart().startsWith("{\"error\"")) {
-                    status = "모델 오류: $answer"
+                    fail("모델 오류: $answer")
                 } else {
+                    error = null
                     visionText = answer
                     reanalyze()
                 }
@@ -288,16 +299,12 @@ class AppState(private val context: Context) {
             val parsed = AnalysisParser.parse(json)
             val cutBytes = NativeBrain.cutout(buf, srcW, srcH)
             val cutBmp = rgbaToBitmap(cutBytes, srcW, srcH)
-            val redraw = parsed?.let {
-                DisplayRenderer().toBitmap(it.display, it.redrawW, it.redrawH, redrawScale)
-            }
             val traceImg = parsed?.let { renderTraceLayer(it, srcW, srcH) }
             val ms = System.currentTimeMillis() - t0
             post {
                 analysis = parsed
                 vision = parsed?.vision
                 cutout = cutBmp
-                redrawBitmap = redraw
                 traceLayer = traceImg
                 busy = false
                 status = if (parsed == null) {
@@ -308,8 +315,19 @@ class AppState(private val context: Context) {
                     "${parsed.domainKo} · 노드 ${parsed.nodes.size}개 · 연결 ${parsed.edges.size}개 · 계통 ${parsed.loops.size}개 · " +
                         "선 일치 ${oneDecimal(parsed.lineMatchPct)}% (${parsed.tracePasses}차 검증) · ${ms}ms"
                 }
+                if (parsed == null) error = "분석하지 못했습니다 — 다른 사진으로 해 보세요"
             }
         }.start()
+    }
+
+    /** 오류를 화면 알약과 상태 줄에 같이 남긴다. */
+    fun fail(msg: String) {
+        error = msg
+        status = msg
+    }
+
+    fun clearError() {
+        error = null
     }
 
     private fun oneDecimal(v: Float): String = String.format(java.util.Locale.US, "%.1f", v)
@@ -422,49 +440,6 @@ class AppState(private val context: Context) {
     fun resetEdits() {
         edits.clear()
         reanalyze()
-    }
-
-    /* ── 저장 · 내보내기 ───────────────────────────────────────────── */
-
-    fun savePng(): String {
-        val bmp = redrawBitmap ?: return "재작도 결과가 없습니다"
-        val name = "diagram-brain-${System.currentTimeMillis()}.png"
-        return try {
-            if (Build.VERSION.SDK_INT >= 29) {
-                val values = ContentValues().apply {
-                    put(MediaStore.Images.Media.DISPLAY_NAME, name)
-                    put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-                    put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/DiagramBrain")
-                }
-                val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                    ?: return "저장 위치를 열지 못했습니다"
-                context.contentResolver.openOutputStream(uri)?.use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                "PNG 저장 완료 · Pictures/DiagramBrain/$name"
-            } else {
-                val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_PICTURES), "DiagramBrain").apply { mkdirs() }
-                val f = File(dir, name)
-                f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                "PNG 저장 완료 · ${f.absolutePath}"
-            }
-        } catch (t: Throwable) {
-            "PNG 저장 실패: ${t.message}"
-        }
-    }
-
-    fun shareSvg(): String {
-        val buf = rgba ?: return "먼저 계통도를 불러오세요"
-        val bytes = NativeBrain.redrawSvg(buf, srcW, srcH, learnPath, edits.joinToString("\n"))
-        val f = File(context.cacheDir, "diagram-brain-${System.currentTimeMillis()}.svg")
-        f.writeBytes(bytes)
-        val uri: Uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "image/svg+xml"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, "Rust LLM Diagram Brain — 자동 재작도")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(Intent.createChooser(intent, "SVG 내보내기").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        return "SVG 준비 완료 (${bytes.size / 1024}KB)"
     }
 }
 

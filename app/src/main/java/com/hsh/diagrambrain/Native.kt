@@ -45,6 +45,21 @@ object NativeVlm {
     external fun load(dir: String): Int
     external fun state(): String
     external fun ask(rgba: ByteArray, w: Int, h: Int, prompt: String): String
+
+    /**
+     * v2.1.0 — `load` 가 실패한 진짜 까닭(anyhow 오류 문자열).
+     *
+     * 예전에는 `load` 가 실패를 `-1` 로만 돌려줘서 화면에 "코드 -1" 밖에 쓸 수 없었다.
+     * 이제 Rust 가 마지막 실패 문장을 남기고, 여기서 그대로 읽는다.
+     * 한국어: 런타임 .so 가 이 함수를 아직 안 가진 빌드여도 앱이 죽지 않게 감싼다(빈 문자열).
+     */
+    fun lastError(): String = try {
+        lastErrorNative()
+    } catch (t: Throwable) {
+        ""
+    }
+
+    private external fun lastErrorNative(): String
 }
 
 data class DiagNode(

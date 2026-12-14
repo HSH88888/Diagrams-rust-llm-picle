@@ -22,6 +22,34 @@ pub const MODEL_FILE: &str = "Qwen3.5-4B-Q4_K_M.gguf";
 pub const MMPROJ_FILE: &str = "mmproj-F16.gguf";
 /// 사진 긴 변 상한 — 4B 비전이 한 장에 쓰는 토큰을 줄여 폰에서 감당하게 한다.
 pub const MAX_EDGE: u32 = 1280;
+/// v2.1.0 — 문맥(시퀀스) 길이 상한. Qwen3.5-4B 의 native 문맥은 수십만 토큰이라
+/// CPU·폰에서 그대로 잡으면 KV 캐시만으로 수 GB 를 예약한다. 사진 한 장 + 지시문 +
+/// JSON 답에는 8K 면 넉넉하다(`with_max_model_len`).
+pub const MAX_CONTEXT: usize = 8192;
+
+/// v2.1.0 — 마지막 `load` 실패의 진짜 까닭.
+///
+/// 예전 `load` 는 어떤 실패든 `-1` 만 돌려줬고, 화면에는 "코드 -1" 밖에 쓸 수 없었다.
+/// 이제 anyhow 오류 전체(문맥 사슬 포함)를 이 자리에 남기고 `dgv_last_error()` 로 꺼낸다.
+static LAST_ERROR: OnceLock<Mutex<String>> = OnceLock::new();
+
+fn err_slot() -> &'static Mutex<String> {
+    LAST_ERROR.get_or_init(|| Mutex::new(String::new()))
+}
+
+fn set_last_error(msg: String) {
+    if let Ok(mut g) = err_slot().lock() {
+        *g = msg;
+    }
+}
+
+/// 앱이 화면에 그대로 띄울 오류 문장(없으면 빈 문자열).
+pub fn last_error() -> String {
+    match err_slot().lock() {
+        Ok(g) => g.clone(),
+        Err(_) => String::new(),
+    }
+}
 
 struct Runtime {
     model: mistralrs::Model,
@@ -36,9 +64,13 @@ fn slot() -> &'static Mutex<Option<Runtime>> {
 
 /// 모델을 한 번만 올린다. 이미 올라 있으면 0.
 pub fn load(dir: &str) -> i32 {
+    set_last_error(String::new());
     let mut guard = match slot().lock() {
         Ok(g) => g,
-        Err(_) => return -3,
+        Err(_) => {
+            set_last_error("런타임 잠금을 얻지 못했습니다(다른 스레드가 모델을 올리는 중)".to_string());
+            return -3;
+        }
     };
     if guard.is_some() {
         return 0;
@@ -49,7 +81,10 @@ pub fn load(dir: &str) -> i32 {
         .build()
     {
         Ok(rt) => rt,
-        Err(_) => return -2,
+        Err(e) => {
+            set_last_error(format!("tokio 런타임을 만들지 못했습니다: {e}"));
+            return -2;
+        }
     };
     let dir_owned = dir.to_string();
     let built = rt.block_on(async move {
@@ -60,7 +95,11 @@ pub fn load(dir: &str) -> i32 {
             *guard = Some(Runtime { model, rt });
             0
         }
-        Err(_) => -1,
+        Err(e) => {
+            // anyhow 의 {:#} — "context: cause" 사슬을 한 줄로 이어 준다
+            set_last_error(format!("{e:#}"));
+            -1
+        }
     }
 }
 
@@ -75,7 +114,10 @@ impl GgubBuilder {
             .with_mmproj_files(vec![MMPROJ_FILE])
             .with_max_edge(MAX_EDGE)
             .with_force_cpu()
+            // 한 번에 한 질문만 — KV 캐시를 늘리지 않는다
             .with_max_num_seqs(1)
+            // v2.1.0 — 문맥 길이를 8K 로 묶어 KV 캐시 예약을 줄인다(폰 메모리)
+            .with_max_model_len(MAX_CONTEXT)
             .build()
             .await?;
         Ok(model)
@@ -157,6 +199,13 @@ pub extern "C" fn dgv_version() -> i32 {
 #[no_mangle]
 pub extern "C" fn dgv_load(dir: *const c_char) -> i32 {
     load(cstr(dir))
+}
+
+/// v2.1.0 — 마지막 `load` 실패의 진짜 오류 문장(UTF-8, 없으면 빈 문자열).
+/// JNI 다리(vlm/jni_shim.c)가 `NativeVlm.lastError()` 로 넘긴다.
+#[no_mangle]
+pub extern "C" fn dgv_last_error(out_len: *mut i32) -> *mut u8 {
+    leak(last_error().into_bytes(), out_len)
 }
 
 /// 호출자가 쓰고 있는지 알려 준다(0 = 놀고 있음). 앱은 진행 표시에만 쓴다.
