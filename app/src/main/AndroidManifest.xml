@@ -8,10 +8,15 @@
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
+    <!-- v2.1.2: 4B 모델(3.4GB 파일 + KV 캐시)을 올리다 메모리가 모자라 앱이 강제 종료되던 문제.
+         largeHeap 은 앱 힙 상한을 올려 준다(네이티브 malloc 은 별개지만, 사진·비트맵·JNI 버퍼가
+         나란히 쓰는 만큼 여유가 생긴다). 메모리 절감의 본체는 vlm 쪽
+         MAX_CONTEXT 2048 · MAX_EDGE 768 이다. -->
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
+        android:largeHeap="true"
         android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true"
         android:theme="@style/Theme.DiagramBrain">

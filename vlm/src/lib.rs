@@ -1,4 +1,4 @@
-//! Diagram Brain v2.0.0 — 2단계 비전 판독 런타임 (Qwen3.5-4B · mistral.rs)
+//! Diagram Brain v2.1.2 — 2단계 비전 판독 런타임 (Qwen3.5-4B · mistral.rs)
 //!
 //! **이 크레이트는 이 저장소의 기본 빌드에 들어가지 않는다.** 만든 환경
 //! (프로세스당 메모리 2GiB)에서는 mistralrs-core 를 컴파일할 수 없어서
@@ -13,43 +13,223 @@
 //!   * `dgv_ask(rgba, w, h, prompt)` — 사진 + 판독 지시문 → 모델 답(UTF-8 JSON 문자열).
 //!     앱은 이 답을 `dg_analyze_vision` 에 그대로 넘겨 1단계 선 위에 앉힌다.
 //!   * `dgv_free(ptr, len)`, `dgv_state()` — 메모리 해제·상태.
+//!
+//! ── v2.1.2: 폰에서 `4B로 읽기` 를 누르면 앱이 그냥 꺼지던 문제 ──────────
+//!
+//! `panic = "abort"` 로 빌드된 .so 는 **Rust 가 한 번 panic 하면 프로세스를 그대로
+//! 끝낸다.** 안드로이드에서 그것은 곧 "앱이 튕김" 이고, Kotlin 은 오류 문장을
+//! 받을 기회조차 없다. 그래서:
+//!   * `panic = "unwind"` (Cargo.toml) — panic 이 스택을 풀고 돌아올 수 있게.
+//!   * `load`·`ask` 를 `catch_unwind` 로 감싸 **panic → 오류 코드 -4 + 문장**.
+//!   * panic hook 이 panic 문장과 파일:줄을 `LAST_ERROR` 와 추적 로그에 남긴다.
+//!   * 8MB 스택 스레드에서 모델을 올린다(안드로이드 기본 1MB 에서 스택 넘침 방지).
+//!   * 단계마다 `$dir/vlm_last_trace.log` 에 즉시 flush — `lmkd` 가 메모리 때문에
+//!     프로세스를 죽여도 **어느 단계에서** 죽었는지 앱이 다음 실행에 읽을 수 있다.
+//!   * `MAX_CONTEXT` 8192 → 2048, `MAX_EDGE` 1280 → 768 — KV 캐시·비전 토큰을 줄여
+//!     애초에 메모리로 죽지 않게.
 
-use std::sync::{Mutex, OnceLock};
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, Once, OnceLock};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use mistralrs::{GgufModelBuilder, MultimodalMessages, TextMessageRole};
 
 pub const MODEL_FILE: &str = "Qwen3.5-4B-Q4_K_M.gguf";
 pub const MMPROJ_FILE: &str = "mmproj-F16.gguf";
-/// 사진 긴 변 상한 — 4B 비전이 한 장에 쓰는 토큰을 줄여 폰에서 감당하게 한다.
-pub const MAX_EDGE: u32 = 1280;
-/// v2.1.0 — 문맥(시퀀스) 길이 상한. Qwen3.5-4B 의 native 문맥은 수십만 토큰이라
-/// CPU·폰에서 그대로 잡으면 KV 캐시만으로 수 GB 를 예약한다. 사진 한 장 + 지시문 +
-/// JSON 답에는 8K 면 넉넉하다(`with_max_model_len`).
-pub const MAX_CONTEXT: usize = 8192;
 
-/// v2.1.0 — 마지막 `load` 실패의 진짜 까닭.
+/// 사진 긴 변 상한 — 4B 비전이 한 장에 쓰는 토큰을 줄여 폰에서 감당하게 한다.
+/// v2.1.2: 1280 → 768 (비전 타워가 보는 픽셀 수가 절반 이하로 줄어든다)
+pub const MAX_EDGE: u32 = 768;
+
+/// v2.1.0 — 문맥(시퀀스) 길이 상한. Qwen3.5-4B 의 native 문맥은 수십만 토큰이라
+/// CPU·폰에서 그대로 잡으면 KV 캐시만으로 수 GB 를 예약한다.
+/// v2.1.2: 8192 → 2048 — 사진 한 장 + 지시문 + JSON 답에는 2K 면 충분하고,
+/// KV 캐시 예약이 1/4 로 줄어 4B 가 폰 메모리에 들어간다.
+pub const MAX_CONTEXT: usize = 2048;
+
+/// 모델을 올리고 묻는 일은 **전용 스레드**에서 한다.
+/// 안드로이드의 기본 스레드 스택은 1MB 라, mistral.rs 가 깊게 들어가는 순간
+/// 스택 넘침(SIGSEGV)으로 프로세스가 죽는다. 8MB 를 준다.
+pub const STACK_BYTES: usize = 8 * 1024 * 1024;
+
+/// 추적 로그 이름 — 앱(Kotlin `VlmTraceLog.FILE_NAME`)과 같은 문자열이어야 한다.
+pub const TRACE_FILE: &str = "vlm_last_trace.log";
+
+/// panic 을 잡았을 때 앱에 돌려주는 코드(앱은 이 값을 "네이티브 패닉" 으로 읽는다).
+pub const RC_PANIC: i32 = -4;
+
+/// `LAST_ERROR` 에 담아 두는 문장의 상한 — 화면에 띄울 수 있는 길이만.
+const ERROR_CAP: usize = 4000;
+
+/// v2.1.0 — 마지막 실패의 진짜 까닭.
 ///
 /// 예전 `load` 는 어떤 실패든 `-1` 만 돌려줬고, 화면에는 "코드 -1" 밖에 쓸 수 없었다.
-/// 이제 anyhow 오류 전체(문맥 사슬 포함)를 이 자리에 남기고 `dgv_last_error()` 로 꺼낸다.
+/// 이제 anyhow 오류 전체(문맥 사슬 포함)·panic 문장을 이 자리에 남기고
+/// `dgv_last_error()` 로 꺼낸다.
 static LAST_ERROR: OnceLock<Mutex<String>> = OnceLock::new();
 
 fn err_slot() -> &'static Mutex<String> {
     LAST_ERROR.get_or_init(|| Mutex::new(String::new()))
 }
 
-fn set_last_error(msg: String) {
-    if let Ok(mut g) = err_slot().lock() {
-        *g = msg;
+/// 잠금이 panic 으로 오염(poison)돼도 **내용은 그대로 쓴다.**
+/// (panic 방어가 목적이므로 "오염됐으니 못 쓴다" 로 다시 죽으면 안 된다)
+fn lock_or_recover<T>(m: &'static Mutex<T>) -> MutexGuard<'static, T> {
+    match m.lock() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
     }
+}
+
+fn set_last_error(msg: String) {
+    let mut g = lock_or_recover(err_slot());
+    *g = clip(msg, ERROR_CAP);
+}
+
+/// 글자 경계를 지켜 자른다(UTF-8 중간에서 자르면 문장이 깨진다).
+fn clip(mut s: String, cap: usize) -> String {
+    if s.len() <= cap {
+        return s;
+    }
+    let mut end = cap;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s.truncate(end);
+    s.push('…');
+    s
 }
 
 /// 앱이 화면에 그대로 띄울 오류 문장(없으면 빈 문자열).
 pub fn last_error() -> String {
     match err_slot().lock() {
         Ok(g) => g.clone(),
-        Err(_) => String::new(),
+        Err(p) => p.into_inner().clone(),
     }
 }
+
+/* ── 단계 추적 로그 ──────────────────────────────────────────────────
+ * `lmkd`(안드로이드 메모리 감시)는 프로세스를 예고 없이 SIGKILL 한다. 그때는
+ * 어떤 오류 문장도 남지 않으므로, **단계마다 디스크에 먼저 적고 flush** 해 둔다.
+ * 다음 실행에서 앱이 이 파일을 읽어 "지난번엔 step 3 에서 끝났다" 를 보여 준다.
+ */
+
+static TRACE_DIR: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+fn trace_dir_slot() -> &'static Mutex<Option<String>> {
+    TRACE_DIR.get_or_init(|| Mutex::new(None))
+}
+
+fn trace_path() -> Option<PathBuf> {
+    lock_or_recover(trace_dir_slot())
+        .as_ref()
+        .map(|d| PathBuf::from(d).join(TRACE_FILE))
+}
+
+/// `HH:MM:SSZ (epoch N)` — chrono 없이. 사람이 읽고, 앱은 시각을 그대로 보여 준다.
+fn stamp() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let sod = secs % 86_400;
+    format!(
+        "{:02}:{:02}:{:02}Z (epoch {})",
+        sod / 3600,
+        (sod / 60) % 60,
+        sod % 60,
+        secs
+    )
+}
+
+/// 새 실행 — 로그를 비우고 머리말을 쓴다. 모델 폴더를 기억해 둔다.
+fn trace_begin(dir: &str, op: &str) {
+    *lock_or_recover(trace_dir_slot()) = Some(dir.to_string());
+    let head = format!(
+        "--- {} {} start (runtime v2.1.2 · maxEdge {MAX_EDGE} · maxContext {MAX_CONTEXT}) ---\n",
+        stamp(),
+        op
+    );
+    if let Some(p) = trace_path() {
+        let _ = std::fs::write(&p, head);
+    }
+    trace_mem("mem at start");
+}
+
+/// 이미 있는 로그에 한 줄 덧붙인다(추적할 폴더가 없으면 아무것도 하지 않는다).
+fn trace_line(msg: &str) {
+    let Some(p) = trace_path() else {
+        return;
+    };
+    let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) else {
+        return;
+    };
+    let _ = writeln!(f, "{}", msg);
+    let _ = f.flush();
+    // flush 만으로는 페이지 캐시에만 있을 수 있다 — SIGKILL 전에 디스크로 보낸다
+    let _ = f.sync_all();
+}
+
+/// 지금 실행 중인 op 의 머리말(로그는 지우지 않는다 — load 단계를 남겨 둔다).
+fn trace_mark(op: &str) {
+    if trace_path().is_some() {
+        trace_line(&format!("--- {} {} start ---", stamp(), op));
+    }
+}
+
+fn trace_end(outcome: &str) {
+    trace_line(&format!("end: {}", outcome));
+}
+
+/// 남은 메모리를 로그에 남긴다 — OOM 으로 죽었는지 나중에 가릴 수 있게.
+fn trace_mem(tag: &str) {
+    if trace_path().is_none() {
+        return;
+    }
+    let Ok(text) = std::fs::read_to_string("/proc/meminfo") else {
+        return;
+    };
+    for line in text.lines().take(3) {
+        if line.starts_with("MemTotal") || line.starts_with("MemAvailable") || line.starts_with("MemFree") {
+            trace_line(&format!("{}: {}", tag, line.trim()));
+        }
+    }
+}
+
+/* ── panic hook ───────────────────────────────────────────────────── */
+
+static HOOK: Once = Once::new();
+
+fn payload_text(p: &(dyn std::any::Any + Send)) -> String {
+    if let Some(s) = p.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = p.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "알 수 없는 panic".to_string()
+    }
+}
+
+/// panic 이 나면 **문장과 위치**를 남기고, 원래 hook(Logcat)도 그대로 부른다.
+fn install_panic_hook() {
+    HOOK.call_once(|| {
+        let prev = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let msg = payload_text(info.payload());
+            let loc = info
+                .location()
+                .map(|l| format!("{}:{}", l.file(), l.line()))
+                .unwrap_or_else(|| "위치 미상".to_string());
+            set_last_error(format!("네이티브 패닉: {msg} ({loc})"));
+            trace_line(&format!("panic: {msg} ({loc})"));
+            prev(info);
+        }));
+    });
+}
+
+/* ── 모델 상태 ─────────────────────────────────────────────────────── */
 
 struct Runtime {
     model: mistralrs::Model,
@@ -57,52 +237,136 @@ struct Runtime {
 }
 
 static RUNTIME: OnceLock<Mutex<Option<Runtime>>> = OnceLock::new();
+/// 두 스레드가 동시에 4.2GB 모델을 올리면 그 자체로 OOM 이다 — 한 번에 하나만.
+static LOADING: AtomicBool = AtomicBool::new(false);
 
 fn slot() -> &'static Mutex<Option<Runtime>> {
     RUNTIME.get_or_init(|| Mutex::new(None))
 }
 
+/// 올리는 동안 잠그는 표 — 함수를 벗어나면(panic 포함) 자동으로 풀린다.
+struct LoadingGuard;
+
+impl LoadingGuard {
+    fn acquire() -> Option<Self> {
+        if LOADING.swap(true, Ordering::SeqCst) {
+            None
+        } else {
+            Some(LoadingGuard)
+        }
+    }
+}
+
+impl Drop for LoadingGuard {
+    fn drop(&mut self) {
+        LOADING.store(false, Ordering::SeqCst);
+    }
+}
+
+/* ── 8MB 스택 + panic 차단 실행기 ─────────────────────────────────── */
+
+/// `f` 를 8MB 스택 전용 스레드에서 돌리고, 그 안의 panic 을 잡아 오류로 바꾼다.
+///
+/// 돌려주는 오류는 `(코드, 문장)` — 앱은 코드로 분기하고 문장을 그대로 보여 준다.
+fn run_guarded<T, F>(name: &str, f: F) -> Result<T, (i32, String)>
+where
+    F: FnOnce() -> Result<T, (i32, String)> + Send + 'static,
+    T: Send + 'static,
+{
+    let spawned = std::thread::Builder::new()
+        .name(name.to_string())
+        .stack_size(STACK_BYTES)
+        .spawn(move || std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)));
+    let handle = match spawned {
+        Ok(h) => h,
+        Err(e) => return Err((-5, format!("작업 스레드를 만들지 못했습니다: {e}"))),
+    };
+    // join → Result<catch_unwind 결과, 스레드 자체가 죽었는가>
+    //      → Ok(Ok(Ok(v))) 성공 · Ok(Ok(Err(e))) 실패 · Ok(Err(_)) panic · Err(_) 스레드 사망
+    match handle.join() {
+        Ok(Ok(Ok(v))) => Ok(v),
+        Ok(Ok(Err(e))) => Err(e),
+        // 차단막 안에서 panic — hook 이 남긴 문장을 그대로 쓴다
+        Ok(Err(_)) | Err(_) => Err((RC_PANIC, panic_error())),
+    }
+}
+
+fn panic_error() -> String {
+    let msg = last_error();
+    if msg.is_empty() {
+        "네이티브 패닉 — 런타임이 오류 문장을 남기지 않았습니다".to_string()
+    } else {
+        msg
+    }
+}
+
+/* ── 모델 올리기 ───────────────────────────────────────────────────── */
+
 /// 모델을 한 번만 올린다. 이미 올라 있으면 0.
 pub fn load(dir: &str) -> i32 {
+    install_panic_hook();
     set_last_error(String::new());
+    trace_begin(dir, "load");
+    trace_line("step 0: begin");
+
+    // 이미 올라와 있으면 그대로 0
+    if lock_or_recover(slot()).is_some() {
+        trace_end("ok (이미 올라와 있음)");
+        return 0;
+    }
+    let Some(_loading) = LoadingGuard::acquire() else {
+        let msg = "다른 스레드가 이미 모델을 올리는 중입니다".to_string();
+        set_last_error(msg.clone());
+        trace_end(&format!("error -3 · {msg}"));
+        return -3;
+    };
+
     // v2.1.1 — 안드로이드에는 HOME 이 없다.
     // mistral.rs·hf-hub·dirs 가 "No home directory." 로 죽던 자리라,
     // 모델 폴더를 HOME 으로 삼아 캐시 자리를 미리 만든다.
+    trace_line("step 1: prepare_env");
     prepare_env(dir);
-    let mut guard = match slot().lock() {
-        Ok(g) => g,
-        Err(_) => {
-            set_last_error("런타임 잠금을 얻지 못했습니다(다른 스레드가 모델을 올리는 중)".to_string());
-            return -3;
+
+    let dir_owned = dir.to_string();
+    let res = run_guarded("vlm-load", move || load_inner(dir_owned));
+    match res {
+        Ok(()) => {
+            trace_end("ok");
+            0
         }
-    };
-    if guard.is_some() {
-        return 0;
+        Err((code, why)) => {
+            set_last_error(why.clone());
+            trace_line(&format!("end: error {code} · {why}"));
+            code
+        }
     }
-    let rt = match tokio::runtime::Builder::new_multi_thread()
+}
+
+fn load_inner(dir: String) -> Result<(), (i32, String)> {
+    trace_line("step 2: tokio_rt");
+    let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
+        // 워커도 같은 8MB 스택 — 토크나이저·비전 전처리가 깊게 들어가도 버틴다
+        .thread_stack_size(STACK_BYTES)
         .enable_all()
         .build()
-    {
-        Ok(rt) => rt,
-        Err(e) => {
-            set_last_error(format!("tokio 런타임을 만들지 못했습니다: {e}"));
-            return -2;
-        }
-    };
-    let dir_owned = dir.to_string();
-    let built = rt.block_on(async move {
-        GgubBuilder(dir_owned).build().await
-    });
+        .map_err(|e| (-2, format!("tokio 런타임을 만들지 못했습니다: {e}")))?;
+
+    trace_line(&format!(
+        "step 3: builder_start ({MODEL_FILE} · {MMPROJ_FILE} · maxEdge {MAX_EDGE} · maxContext {MAX_CONTEXT} · cpu)"
+    ));
+    trace_mem("mem before build");
+    let built = rt.block_on(async move { GgubBuilder(dir).build().await });
     match built {
         Ok(model) => {
-            *guard = Some(Runtime { model, rt });
-            0
+            trace_line("step 4: build_ok");
+            trace_mem("mem after build");
+            *lock_or_recover(slot()) = Some(Runtime { model, rt });
+            Ok(())
         }
         Err(e) => {
             // anyhow 의 {:#} — "context: cause" 사슬을 한 줄로 이어 준다
-            set_last_error(format!("{e:#}"));
-            -1
+            Err((-1, format!("{e:#}")))
         }
     }
 }
@@ -113,7 +377,6 @@ pub fn load(dir: &str) -> i32 {
 /// (시험·CLI)에서도 같게 동작하도록 Rust 에서 한 번 더 맡아 둔다.
 /// `set_var` 는 프로세스 전역이라 한 번만 넣으면 그 뒤 모든 호출이 본다.
 fn prepare_env(dir: &str) {
-    use std::path::PathBuf;
     let home = PathBuf::from(dir);
     if std::fs::create_dir_all(&home).is_err() {
         return;
@@ -148,7 +411,7 @@ impl GgubBuilder {
             .with_force_cpu()
             // 한 번에 한 질문만 — KV 캐시를 늘리지 않는다
             .with_max_num_seqs(1)
-            // v2.1.0 — 문맥 길이를 8K 로 묶어 KV 캐시 예약을 줄인다(폰 메모리)
+            // v2.1.2 — 문맥 길이를 2K 로 묶어 KV 캐시 예약을 줄인다(폰 메모리)
             .with_max_model_len(MAX_CONTEXT)
             .build()
             .await?;
@@ -156,9 +419,36 @@ impl GgubBuilder {
     }
 }
 
+/* ── 묻기 ─────────────────────────────────────────────────────────── */
+
 /// 사진 + 지시문 → 답. 실패하면 Err(문자열).
 pub fn ask(rgba: &[u8], w: usize, h: usize, prompt: &str) -> Result<String, String> {
-    let mut guard = slot().lock().map_err(|_| "런타임 잠금 실패".to_string())?;
+    install_panic_hook();
+    trace_mark("ask");
+    trace_line(&format!("ask: {w}x{h} · 지시문 {}자", prompt.chars().count()));
+    trace_mem("mem before ask");
+
+    // 8MB 스택 스레드로 넘기려면 사진을 소유해야 한다 — 호출자 버퍼는 곧바로 풀린다
+    let buf = rgba.to_vec();
+    let p = prompt.to_string();
+    let res = run_guarded("vlm-ask", move || -> Result<String, (i32, String)> {
+        ask_inner(&buf, w, h, &p).map_err(|e| (-1, e))
+    });
+    match res {
+        Ok(text) => {
+            trace_line(&format!("ask ok: {}자", text.chars().count()));
+            trace_end("ask_ok");
+            Ok(text)
+        }
+        Err((code, why)) => {
+            trace_end(&format!("ask_error {code} · {why}"));
+            Err(why)
+        }
+    }
+}
+
+fn ask_inner(rgba: &[u8], w: usize, h: usize, prompt: &str) -> Result<String, String> {
+    let mut guard = lock_or_recover(slot());
     let Some(state) = guard.as_mut() else {
         return Err("모델이 아직 올라가지 않았습니다".to_string());
     };
@@ -185,15 +475,21 @@ fn rgba_to_image(rgba: &[u8], w: usize, h: usize) -> Option<image::DynamicImage>
     if w == 0 || h == 0 || rgba.len() < w * h * 4 {
         return None;
     }
-    let buf: ImageBuffer<Rgba<u8>, _> = ImageBuffer::from_raw(w as u32, h as u32, rgba[..w * h * 4].to_vec())?;
+    let buf: ImageBuffer<Rgba<u8>, _> =
+        ImageBuffer::from_raw(w as u32, h as u32, rgba[..w * h * 4].to_vec())?;
     Some(image::DynamicImage::ImageRgba8(buf))
 }
 
 pub fn state() -> String {
     let up = slot().lock().map(|g| g.is_some()).unwrap_or(false);
+    let busy = LOADING.load(Ordering::SeqCst);
     format!(
-        "{{\"loaded\":{},\"model\":\"Qwen3.5-4B\",\"quant\":\"Q4_K_M\",\"maxEdge\":{},\"device\":\"cpu\"}}",
-        up, MAX_EDGE
+        "{{\"loaded\":{},\"loading\":{},\"model\":\"Qwen3.5-4B\",\"quant\":\"Q4_K_M\",\"maxEdge\":{},\"maxContext\":{},\"stackMb\":{},\"device\":\"cpu\"}}",
+        up,
+        busy,
+        MAX_EDGE,
+        MAX_CONTEXT,
+        STACK_BYTES / (1024 * 1024)
     )
 }
 
@@ -225,7 +521,7 @@ fn leak(mut v: Vec<u8>, out_len: *mut i32) -> *mut u8 {
 
 #[no_mangle]
 pub extern "C" fn dgv_version() -> i32 {
-    20000
+    20102
 }
 
 #[no_mangle]
@@ -258,11 +554,15 @@ pub extern "C" fn dgv_ask(
         return leak(b"{\"error\":\"bad image\"}".to_vec(), out_len);
     }
     let n = w as usize * h as usize * 4;
-    let buf = unsafe { std::slice::from_raw_parts(rgba, n) }.to_vec();
+    // ask() 가 8MB 스택 스레드로 넘기며 한 번만 복사한다 — 여기서 또 복사하지 않는다
+    let buf = unsafe { std::slice::from_raw_parts(rgba, n) };
     let p = cstr(prompt);
-    match ask(&buf, w as usize, h as usize, p) {
+    match ask(buf, w as usize, h as usize, p) {
         Ok(text) => leak(text.into_bytes(), out_len),
-        Err(e) => leak(format!("{{\"error\":\"{}\"}}", crate::esc(&e)).into_bytes(), out_len),
+        Err(e) => leak(
+            format!("{{\"error\":\"{}\"}}", esc(&e)).into_bytes(),
+            out_len,
+        ),
     }
 }
 

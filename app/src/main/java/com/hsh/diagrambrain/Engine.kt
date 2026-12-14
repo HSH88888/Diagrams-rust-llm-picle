@@ -94,6 +94,14 @@ class AppState(private val context: Context) {
     val vlmAvailable: Boolean = NativeVlm.available
     var vlmLoaded by mutableStateOf(false)
     var vlmBusy by mutableStateOf(false)
+    /**
+     * v2.1.2 — 4B 런타임이 남긴 **마지막 실행 기록**.
+     *
+     * `4B로 읽기` 를 누르면 앱이 문장 하나 없이 튕기던 일이 있었다. 안드로이드가
+     * 메모리 때문에 프로세스를 죽이면(lmkd) Kotlin 에는 아무 예외도 오지 않으므로,
+     * 런타임이 단계마다 디스크에 적어 둔 기록을 다음 실행에서 읽어 보여 준다.
+     */
+    var vlmTrace by mutableStateOf<VlmTrace?>(null)
     val modelDir: String = File(context.filesDir, "models").absolutePath
     var modelState by mutableStateOf<ModelState?>(null)
     var modelPlan by mutableStateOf<ModelPlan?>(null)
@@ -111,6 +119,13 @@ class AppState(private val context: Context) {
         // v2.1.1 — 4B 런타임이 쓸 HOME·캐시 자리를 앱이 뜨는 순간 마련해 둔다
         ModelEnv.prepare(modelDir)
         refreshModelState()
+        // v2.1.2 — 지난 실행이 4B 로드 도중 끊겼는지 (앱이 강제 종료되었으면 여기 남아 있다)
+        refreshVlmTrace()
+    }
+
+    /** 4B 런타임의 마지막 실행 기록을 다시 읽는다(없어도 앱은 그대로 뜨다). */
+    fun refreshVlmTrace() {
+        vlmTrace = runCatching { VlmTraceLog.read(modelDir) }.getOrDefault(VlmTrace.NONE)
     }
 
     /* ── v2.0.0: 모델 · 2단계 판독 ───────────────────────────────── */
@@ -238,17 +253,28 @@ class AppState(private val context: Context) {
                 val rc = runCatching { NativeVlm.load(modelDir) }.getOrDefault(-9)
                 if (rc != 0) {
                     // v2.1.0 — "코드 -1" 대신 런타임이 남긴 진짜 오류를 보여 준다
+                    // v2.1.2 — 어느 단계까지 갔는지도 같이 보여 준다(패닉 -4 포함)
                     val why = NativeVlm.lastError().trim()
+                    val trace = runCatching { VlmTraceLog.read(modelDir) }.getOrDefault(VlmTrace.NONE)
+                    val where = trace.stepName?.let { " · step $it" } ?: ""
                     post {
                         vlmBusy = false
+                        vlmLoaded = false
+                        vlmTrace = trace
                         fail(
-                            if (why.isNotEmpty()) "모델 오류: $why"
-                            else "모델을 올리지 못했습니다 · 코드 $rc (오류 문구 없음)"
+                            when {
+                                why.isNotEmpty() -> "모델 오류: $why$where"
+                                rc == -4 -> "모델이 네이티브 패닉으로 멈췄습니다 (코드 -4)$where"
+                                else -> "모델을 올리지 못했습니다 · 코드 $rc (오류 문구 없음)$where"
+                            }
                         )
                     }
                     return@Thread
                 }
                 vlmLoaded = true
+                // 성공 직후의 기록(step 4: build_ok · end: ok)을 창이 보여 줄 수 있게
+                val trace = runCatching { VlmTraceLog.read(modelDir) }.getOrDefault(VlmTrace.NONE)
+                post { vlmTrace = trace }
             }
             val prompt = NativeBrain.visionPrompt(srcW, srcH)
             val answer = runCatching { NativeVlm.ask(buf, srcW, srcH, prompt) }.getOrNull()

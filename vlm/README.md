@@ -33,10 +33,35 @@ cd vlm && sh build-android.sh
 ## 앱과의 계약
 
 ```
-NativeVlm.load(dir)        → 0 성공   (dir 안의 Qwen3.5-4B-Q4_K_M.gguf + mmproj-F16.gguf)
+NativeVlm.load(dir)        → 0 성공    (dir 안의 Qwen3.5-4B-Q4_K_M.gguf + mmproj-F16.gguf)
+                             -1 실패   (오류 문서는 NativeVlm.lastError())
+                             -2 tokio 런타임을 만들지 못함
+                             -3 다른 스레드가 이미 올리는 중
+                             -4 panic  (catch_unwind 가 잡음 — 앱은 죽지 않는다)
+                             -5 8MB 스레드를 만들지 못함
 NativeVlm.ask(rgba,w,h,p)  → 모델 답(UTF-8, JSON) | {"error":…}
-NativeVlm.state()          → {"loaded":1,"model":"Qwen3.5-4B","quant":"Q4_K_M","maxEdge":1280,"device":"cpu"}
+NativeVlm.state()          → {"loaded":1,"loading":0,"model":"Qwen3.5-4B","quant":"Q4_K_M","maxEdge":768,"maxContext":2048,"stackMb":8,"device":"cpu"}
 ```
+
+### 단계 추적 로그 (v2.1.2)
+
+`load()` 는 단계마다 `$dir/vlm_last_trace.log` 에 한 줄씩 적고 **flush·sync** 합니다.
+안드로이드 `lmkd` 가 메모리 때문에 프로세스를 SIGKILL 하면 아무 예외도 남지 않으므로,
+이 파일만이 "어디까지 갔는지" 를 알려 줍니다. 앱(`VlmTraceLog`)은 다음 실행에서 이 파일의
+마지막 줄이 `end:` 인지 보고, 아니면 모델 창에 끊긴 단계를 보여 줍니다.
+
+```
+--- 21:30:00Z (epoch 1797000000) load start (runtime v2.1.2 · maxEdge 768 · maxContext 2048) ---
+mem at start: MemAvailable:    3212345 kB
+step 0: begin
+step 1: prepare_env
+step 2: tokio_rt
+step 3: builder_start (Qwen3.5-4B-Q4_K_M.gguf · mmproj-F16.gguf · maxEdge 768 · maxContext 2048 · cpu)
+step 4: build_ok
+end: ok
+```
+
+panic 이 나면 `panic: <문장> (파일:줄)` 이 끼어들고, 잡은 뒤 `end: error -4 · …` 로 끝납니다.
 
 `ask` 의 답은 그대로 `NativeBrain.analyzeVision(...)` 에 들어가 1단계가 따라간 선 위에
 부품 이름·흐름 방향으로 앉습니다(`rust/engine/src/vision.rs`). 판독 지시문은

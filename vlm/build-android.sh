@@ -57,7 +57,11 @@ export CC="$CC_aarch64_linux_android"
 export CXX="$CXX_aarch64_linux_android"
 export AR="$AR_aarch64_linux_android"
 # arm64 폰은 fp16 산술을 갖는다 — gemm-f16 이 요구한다
-export RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+fullfp16"
+# v2.1.2: 이 스크립트는 panic 설정을 **덮어쓰지 않는다**(Cargo.toml 의 panic="unwind" 그대로).
+#   바깥 환경에서 `-C panic=abort` 가 들어오면 그 항목만 떼어 낸다 — 그대로 두면
+#   abort 빌드가 되어 `4B로 읽기` 에서 앱이 다시 튕긴다(catch_unwind 가 무력해진다).
+export RUSTFLAGS="$(printf '%s -C target-feature=+fullfp16' "${RUSTFLAGS:-}" | sed 's/-C[[:space:]]*panic=abort//g')"
+echo "    RUSTFLAGS=$RUSTFLAGS"
 
 echo "==> mistral.rs(Qwen3.5-4B · CPU) 를 $TARGET 로 빌드합니다 (30~60분 걸릴 수 있습니다)"
 echo "    NDK=$NDK"
@@ -90,4 +94,19 @@ mkdir -p "$OUT" build
        build/jni_shim_vlm.o "$A" \
        -Wl,--gc-sections -Wl,--version-script=vlm_exports.map -s
 ls -l "$OUT/libdiagramvlm.so"
+
+# ── v2.1.2 결과 확인 — 새 소스가 정말 들어갔는지 .so 안의 문자열로 본다 ──────
+# (스트립(-s)해도 문자열은 남는다: 추적 로그 이름 · 2K 문맥)
+if grep -a -q "vlm_last_trace.log" "$OUT/libdiagramvlm.so"; then
+    echo "==> 확인: 추적 로그 문자열 있음 (vlm_last_trace.log)"
+else
+    echo "!! 경고: vlm_last_trace.log 문자열이 없습니다 — 옛 소스로 빌드된 것 같습니다"
+    exit 1
+fi
+if grep -a -q "step 3: builder_start" "$OUT/libdiagramvlm.so"; then
+    echo "==> 확인: 단계 표시 있음 (step 3: builder_start)"
+else
+    echo "!! 경고: 단계 표시가 없습니다 — lib.rs 가 갱신되지 않았습니다"
+    exit 1
+fi
 echo "==> 완료: $OUT/libdiagramvlm.so  (이제 앱에서 4B 런타임이 켜집니다)"

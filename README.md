@@ -1,4 +1,4 @@
-# 🧠 Rust LLM Diagram Brain 2.1.1
+# 🧠 Rust LLM Diagram Brain 2.1.2
 
 **순수 Rust(std만, 외부 크레이트 0개)로 읽는 계통도 뇌** — 사진을 넣으면 선을 눅여(누끼)
 상자·기호·**배관 폴리라인**을 뽑고, **진짜 Transformer Encoder**(학습된 25,785개 가중치)가
@@ -15,6 +15,10 @@
 도면을 누르면 펄스가 멈추고/다시 흐르고, 두 손가락으로 확대·이동합니다.
 사람이 이름·종류·방향을 고치면 그 자리에서 뇌가 배워(`brain_learn.txt`) 다시 순위를 바꿉니다.
 
+**2.1.2 는 `4B로 읽기` 를 눌렀을 때 앱이 문장 하나 없이 튕기던 문제를 잡습니다** —
+`panic = "unwind"` + `catch_unwind`(panic → 코드 -4 + 문장), 8MB 스택, 단계별 추적 로그,
+문맥 8K→2K · 사진 긴 변 1280→768 로 메모리를 줄였습니다.
+
 ```
 사진 ─ 확대(작은 도면 2~3배) ─ 누끼 ─ 그래프(상자·기호·배관 웨이포인트)
      ─ Transformer 뇌(종류·방향·매체) ─ 계통(루프) ─ 재작도 + 흐르는 펄스
@@ -22,7 +26,7 @@
 
 ## 받기
 
-- **APK**: `Diagrams-Brain-2.1.1-signed.apk` (versionCode 9 · arm64-v8a · 서명됨 · v2+v3) — 채팅으로 받아 폰에 설치
+- **APK**: `Diagrams-Brain-2.1.2-signed.apk` (versionCode 10 · arm64-v8a · 서명됨 · v2+v3) — 채팅으로 받아 폰에 설치
   (GitHub Actions 가 Releases 에 올리는 APK 는 서명키 비밀값이 없으면 **서명 없이** 나와 폰에 설치되지 않습니다 — 로컬 서명본을 쓰세요)
 - **자동 빌드**: `.github/workflows/build-apk.yml` — GitHub Actions 에서 엔진 시험 + arm64 `.so` +
 vlm(4B 런타임) + 서명 APK 를 만들어 Release 에 올립니다 (vlm 단계가 실패해도 APK 는 나옵니다).
@@ -35,6 +39,31 @@ vlm(4B 런타임) + 서명 APK 를 만들어 Release 에 올립니다 (vlm 단�
   (2단계 판독이 따라간 선 위에 앉은 화면), `diagrams-v200-model.png` (모델 창), `diagrams-v200-samples.png` (샘플 창)
 - v1.1.2 미리보기: `diagrams-v112-preview-lines.png`, `diagrams-v112-elec-screen.png`, 실제 도면 3장
   `diagrams-v112-elec-test.png` · `diagrams-v112-hvac-test.png` · `diagrams-v112-ash-test.png`
+
+## 2.1.2 — `4B로 읽기` 를 누르면 앱이 튕기던 문제(패닉·스택·메모리)
+
+증상: 2.1.1 에서 `No home directory.` 는 지나갔지만, `4B로 읽기` 를 누르면 **오류 문장도 없이
+앱이 그대로 꺼졌습니다**(사용자 확인: "4B 누르니까."). 원인은 셋이 겹쳐 있었습니다.
+
+1. **`panic = "abort"`** — `.so` 가 abort 로 빌드되면 Rust 가 panic 하는 순간 프로세스를 끝냅니다.
+   Kotlin 은 `lastError()` 를 읽을 기회조차 없습니다. → `panic = "unwind"` 로 바꾸고
+   `load()`·`ask()` 를 `std::panic::catch_unwind` 로 감싸 **panic → 오류 코드 -4 + 문장**으로 돌려줍니다.
+   (`build-android.sh` 는 panic 설정을 덮어쓰지 않으며, 바깥 `RUSTFLAGS` 의 `-C panic=abort` 는 떼어 냅니다.)
+2. **스택 1MB** — 안드로이드 기본 스레드 스택에서 mistral.rs 가 깊게 들어가면 스택 넘침(SIGSEGV).
+   → 모델 올리기/묻기를 **8MB 스택 전용 스레드**(`run_guarded`)에서 하고, tokio 런타임 워커도
+   `.thread_stack_size(8MB)` 로 만듭니다. (JNI 로 부른 Kotlin 스레드의 스택은 1MB 라, 그 위에서 돌리면 안 됩니다.)
+3. **메모리** — 3.4GB GGUF + 8K 문맥 KV 캐시 + 1280px 비전 토큰이 폰에서 버티지 못하면
+   안드로이드 `lmkd` 가 프로세스를 SIGKILL 합니다(이때는 어떤 예외도 남지 않습니다).
+   → `MAX_CONTEXT` 8192 → **2048**, `MAX_EDGE` 1280 → **768**, `android:largeHeap="true"`.
+
+여기에 **단계 추적 로그**를 더했습니다 — `load()` 가 `step 0: begin` → `step 1: prepare_env` →
+`step 2: tokio_rt` → `step 3: builder_start` → `step 4: build_ok` 를 `$dir/vlm_last_trace.log` 에
+**매 단계 flush·sync** 하고, panic hook 이 `panic: … (파일:줄)` 을 같은 파일과 `LAST_ERROR` 에 남깁니다.
+앱(`VlmTraceLog`/`VlmTrace`)은 다음 실행에서 이 파일을 읽어 — 마지막 줄이 `end:` 가 아니면 —
+모델 창에 **"지난번 4B 로드가 「step 3: builder_start」에서 멈췄습니다 — 앱이 강제 종료되었습니다"**
+와 마지막 6줄을 보여 줍니다. 이 기록은 읽기만 하므로 파일이 깨져 있어도 앱은 그대로 뜹니다.
+
+시험: Rust 26+17 통과, Robolectric 62(VlmTraceTest 6건 추가 — 끊긴 실행·정상·오류·panic·파일 없음·머리말만) 통과.
 
 ## 2.1.0 — 화면 99% 도면 + 초미니 서랍, 그리고 "코드 -1" 대신 진짜 오류
 

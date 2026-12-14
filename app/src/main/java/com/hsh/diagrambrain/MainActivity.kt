@@ -78,6 +78,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -1171,6 +1172,43 @@ internal fun ModelPanel(state: AppState, onDismiss: () -> Unit) {
         }
 
         Spacer(Modifier.height(8.dp))
+
+        // ── v2.1.2: 4B 로드가 어디까지 갔는지 ──
+        //   지난 실행이 도중에 끊겼으면(앱 강제 종료) 그 사실과 마지막 단계를 먼저 보여 준다.
+        //   이 기록은 읽기만 한다 — 파일이 깨져 있어도 창은 그대로 뜨다.
+        val trace = state.vlmTrace
+        val traceNote = trace?.note()
+        if (trace != null && traceNote != null) {
+            val bad = trace.crashed
+            Surface(
+                color = if (bad) Color(0xFFFDE7E5) else MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(10.dp)) {
+                    Text(
+                        if (bad) "지난 4B 로드가 끊겼습니다" else "4B 로드 기록",
+                        fontSize = 11.sp,
+                        color = if (bad) Color(0xFFB3261E) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        traceNote,
+                        fontSize = 10.sp,
+                        color = if (bad) Color(0xFFB3261E) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        trace.tail(),
+                        fontSize = 8.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+
         Text("모델 파일 (공개 · 로그인 불필요)", fontSize = 12.sp)
         Text("합계 약 3.4GB — Wi-Fi 에서 받는 것을 권합니다 (받는 동안 앱을 켜 두세요)", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         val files = ms?.files ?: emptyList()

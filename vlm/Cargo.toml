@@ -1,6 +1,6 @@
 [package]
 name = "diagrams-vlm"
-version = "2.0.0"
+version = "2.1.2"
 edition = "2021"
 description = "Diagram Brain 2단계 — Qwen3.5-4B 비전 판독 런타임(mistral.rs). 이 저장소의 기본 빌드에는 포함되지 않는다(vlm/README.md)."
 license = "MIT"
@@ -19,9 +19,14 @@ serde_json = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 
 # 폰에서는 CPU 만 쓴다 — GPU 기능(cuda/metal/flash-attn)을 켜지 않는다.
+#
+# v2.1.2 — `panic = "abort"` → `"unwind"`.
+#   abort 빌드에서는 Rust 가 panic 하는 순간 프로세스를 끝내 버려서, 폰에서는
+#   `4B로 읽기` 를 누르면 앱이 그냥 튕겼다(오류 문장도 못 띄움). unwind 로 빌드해야
+#   lib.rs 의 `catch_unwind` 가 panic 을 잡아 -4 + 문장으로 앱에 돌려줄 수 있다.
 [profile.release]
 opt-level = 3
 lto = "thin"
 codegen-units = 4
 debug = false
-panic = "abort"
+panic = "unwind"
