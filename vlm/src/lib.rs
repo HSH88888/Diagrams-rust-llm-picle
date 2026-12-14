@@ -1,4 +1,4 @@
-//! Diagram Brain v2.1.3 — 2단계 비전 판독 런타임 (Qwen3.5-4B · mistral.rs)
+//! Diagram Brain v2.1.4 — 2단계 비전 판독 런타임 (Qwen3.5-4B · mistral.rs)
 //!
 //! **이 크레이트는 이 저장소의 기본 빌드에 들어가지 않는다.** 만든 환경
 //! (프로세스당 메모리 2GiB)에서는 mistralrs-core 를 컴파일할 수 없어서
@@ -15,6 +15,23 @@
 //!   * `dgv_init_android(env, context)` — 안드로이드 TLS(인증서 검증)를 켠다. 앱이
 //!     `NativeVlm.initContext(context)` 로 **모델을 올리기 전에** 한 번 부른다.
 //!   * `dgv_free(ptr, len)`, `dgv_state()` — 메모리 해제·상태.
+//!
+//! ── v2.1.4: `4B로 읽기` 가 `RING_CONFIG must be set: NotPresent` 로 멈추던 문제 ──
+//!
+//! `vlm/Cargo.toml` 의 mistralrs 기능에 `"ring"` 이 켜져 있었다. mistral.rs 에서 그것은
+//! TLS 가 아니라 **여러 서버로 나눠 돌리는 ring-allreduce** 이고, 그 빌드는 모델을
+//! 올릴 때마다 `RingConfig::load()`(mistralrs-quant/src/distributed/mod.rs:32)를
+//! 지나면서 `RING_CONFIG` 환경변수를 요구한다. 폰에는 그런 환경이 없으니 panic:
+//!
+//! ```text
+//! RING_CONFIG must be set: NotPresent
+//!   (mistralrs-quant/src/distributed/mod.rs:32) · step 3: builder_start
+//! ```
+//!
+//! 그래서 `"ring"` 을 뺐다(단일 기기 CPU 추론에는 필요 없다). TLS 는 그대로
+//! rustls + aws-lc-rs 가 맡으므로 v2.1.3 의 안드로이드 인증서 검증 수정은 그대로 산다.
+//! 빌드 스크립트(vlm/build-android.sh)는 .so 안에 `RING_CONFIG` 문자열이 다시
+//! 들어오면 실패하도록 확인 단계를 두었다.
 //!
 //! ── v2.1.3: `4B로 읽기` 가 `Expect rustls-platform-verifier to be initialized` 로 멈추던 문제 ──
 //!
@@ -168,7 +185,7 @@ fn stamp() -> String {
 fn trace_begin(dir: &str, op: &str) {
     *lock_or_recover(trace_dir_slot()) = Some(dir.to_string());
     let head = format!(
-        "--- {} {} start (runtime v2.1.3 · maxEdge {MAX_EDGE} · maxContext {MAX_CONTEXT}) ---\n",
+        "--- {} {} start (runtime v2.1.4 · maxEdge {MAX_EDGE} · maxContext {MAX_CONTEXT}) ---\n",
         stamp(),
         op
     );
@@ -622,7 +639,7 @@ fn leak(mut v: Vec<u8>, out_len: *mut i32) -> *mut u8 {
 
 #[no_mangle]
 pub extern "C" fn dgv_version() -> i32 {
-    20103
+    20104
 }
 
 #[no_mangle]

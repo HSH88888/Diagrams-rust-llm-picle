@@ -1,4 +1,4 @@
-# 🧠 Rust LLM Diagram Brain 2.1.3
+# 🧠 Rust LLM Diagram Brain 2.1.4
 
 **순수 Rust(std만, 외부 크레이트 0개)로 읽는 계통도 뇌** — 사진을 넣으면 선을 눅여(누끼)
 상자·기호·**배관 폴리라인**을 뽑고, **진짜 Transformer Encoder**(학습된 25,785개 가중치)가
@@ -27,6 +27,15 @@
 (`NativeVlm.initContext` → `dgv_init_android` → `init_with_env`). 짝이 되는 Kotlin AAR
 (`org.rustls:rustls-platform-verifier:0.2.0`)도 넣었고, R8 이 그 클래스를 지우지 않게 keep 규칙을 두었습니다.
 
+**2.1.4 는 `4B로 읽기` 가 `RING_CONFIG must be set: NotPresent` 로 멈추던 문제를 잡습니다** —
+`vlm/Cargo.toml` 의 mistralrs 기능에 `"ring"` 이 켜져 있었는데, mistral.rs 에서 그것은 TLS 가 아니라
+**여러 기기로 나눠 돌리는 ring-allreduce** 입니다(`mistralrs` `ring` → `mistralrs-core/ring` →
+`mistralrs-quant/ring`). 그 빌드는 모델을 올릴 때마다 `RingConfig::load()`
+(`mistralrs-quant/src/distributed/mod.rs:32`)를 지나면서 `RING_CONFIG` 환경변수를 요구하고,
+폰에는 그런 것이 없으니 그대로 panic 했습니다. 폰은 한 대로 도는 CPU 추론이라 그 기능이 필요 없어
+**`"ring"` 만 뺐습니다** — TLS 는 그대로 rustls + aws-lc-rs 가 맡으므로 2.1.3 의 안드로이드 인증서
+검증 수정은 그대로 삽니다.
+
 ```
 사진 ─ 확대(작은 도면 2~3배) ─ 누끼 ─ 그래프(상자·기호·배관 웨이포인트)
      ─ Transformer 뇌(종류·방향·매체) ─ 계통(루프) ─ 재작도 + 흐르는 펄스
@@ -49,6 +58,39 @@ vlm(4B 런타임) + 서명 APK 를 만들어 Release 에 올립니다 (vlm 단�
   (2단계 판독이 따라간 선 위에 앉은 화면), `diagrams-v200-model.png` (모델 창), `diagrams-v200-samples.png` (샘플 창)
 - v1.1.2 미리보기: `diagrams-v112-preview-lines.png`, `diagrams-v112-elec-screen.png`, 실제 도면 3장
   `diagrams-v112-elec-test.png` · `diagrams-v112-hvac-test.png` · `diagrams-v112-ash-test.png`
+
+## 2.1.4 — `RING_CONFIG must be set: NotPresent`
+
+증상: 2.1.3 은 TLS 인증서 검증을 통과했지만, 모델을 올리는 첫 단계에서 멈췄습니다.
+`모델 오류: 네이티브 패닉: RING_CONFIG must be set: NotPresent
+(/home/runner/.cargo/git/checkouts/mistral.rs-…/mistralrs-quant/src/distributed/mod.rs:32) · step 3: builder_start`
+
+원인(크레이트 소스로 확인):
+
+- `mistralrs` 의 `ring` 기능은 TLS 선택지가 아니라 **분산(ring-allreduce) 백엔드** 입니다 —
+  `mistralrs/Cargo.toml:305` `ring = ["mistralrs-core/ring"]` → `mistralrs-core/Cargo.toml:154`
+  `ring = ["mistralrs-quant/ring"]` → `mistralrs-quant/Cargo.toml:69` `ring = []` (표식 기능).
+- 그 기능이 켜지면 `mistralrs-core/src/distributed.rs` 의 `else if cfg!(feature = "ring")` 가지가
+  모델을 올릴 때 `RingConfig::load()` 를 부르고, 그 함수는 첫 줄에서
+  `std::env::var("RING_CONFIG").expect("RING_CONFIG must be set")` — 폰에는 그 변수가 없어 panic.
+  (`get_global_tp_size_from_devices()` 도 ring 이 켜지면 같은 값을 요구합니다.)
+- 폰은 한 기기 CPU 추론이라 분산 백엔드가 필요 없습니다.
+
+고친 것:
+
+| 자리 | 무엇을 |
+|---|---|
+| `vlm/Cargo.toml` | mistralrs 의 `features = ["ring"]` 제거(`default-features = false` 만 남김) · 크레이트 버전 2.1.4 |
+| `vlm/src/lib.rs` | `dgv_version()` 20104, 추적 로그 머리말 `runtime v2.1.4` |
+| `vlm/build-android.sh` | 빌드 뒤 .so 안에 `runtime v2.1.4` 가 있는지 확인(없으면 실패) — 옛 소스가 섞이지 않게 |
+| `app/build.gradle.kts` | `versionCode = 12`, `versionName = "2.1.4"` |
+
+**확인한 것**: `cargo tree -e features` 로 `mistralrs-quant` 에 `ring` 기능이 붙지 않은 것을 확인했고
+(`distributed` 의 ring 가지가 컴파일에서 빠짐), `rust/engine` 시험 43건과 Gradle 단위 시험 전부 통과.
+TLS 는 여전히 rustls + aws-lc-rs 이므로 2.1.3 의 `initContext` 경로는 손대지 않았습니다.
+참고: `.so` 안에는 `RING_CONFIG must be set` 문자열이 남을 수 있습니다 —
+`mistralrs-quant/src/distributed` 모듈은 기능과 상관없이 컴파일되는 모듈이라 문자열 자체는 있지만,
+그것을 부르는 경로(`cfg!(feature = "ring")`)가 꺼졌습니다.
 
 ## 2.1.3 — `Expect rustls-platform-verifier to be initialized`
 

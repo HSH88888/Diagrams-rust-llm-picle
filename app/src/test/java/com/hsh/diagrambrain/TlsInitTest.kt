@@ -34,7 +34,7 @@ class TlsInitTest {
     @Test
     fun tlsLineDoesNotDisturbTraceParsing() {
         val text = """
-            --- 21:30:00Z (epoch 1797000000) load start (runtime v2.1.3 · maxEdge 768 · maxContext 2048) ---
+            --- 21:30:00Z (epoch 1797000000) load start (runtime v2.1.4 · maxEdge 768 · maxContext 2048) ---
             step 0: begin
             step 1: prepare_env
             tls: ok

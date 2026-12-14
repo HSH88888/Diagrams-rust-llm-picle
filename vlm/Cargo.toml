@@ -1,6 +1,6 @@
 [package]
 name = "diagrams-vlm"
-version = "2.1.3"
+version = "2.1.4"
 edition = "2021"
 description = "Diagram Brain 2단계 — Qwen3.5-4B 비전 판독 런타임(mistral.rs). 이 저장소의 기본 빌드에는 포함되지 않는다(vlm/README.md)."
 license = "MIT"
@@ -12,7 +12,20 @@ crate-type = ["staticlib", "rlib"]
 path = "src/lib.rs"
 
 [dependencies]
-mistralrs = { git = "https://github.com/EricLBuehler/mistral.rs", rev = "3de766de0d2742f8362eef532d76f2be354bf9aa", default-features = false, features = ["ring"] }
+# v2.1.4 — features 에서 `"ring"` 을 뺐다.
+#   mistral.rs 의 `ring` 은 TLS 가 아니라 **여러 서버로 나눠 돌리는 ring-allreduce**
+#   기능이다 (mistralrs `ring` → mistralrs-core/ring → mistralrs-quant/ring = []).
+#   그 기능이 켜진 빌드는 모델을 올릴 때 `RingConfig::load()` 를 지나면서
+#   `RING_CONFIG` 환경변수를 읽는데, 폰에는 그런 것이 없어서 그대로 panic 했다:
+#     RING_CONFIG must be set: NotPresent
+#       (mistralrs-quant/src/distributed/mod.rs:32) · step 3: builder_start
+#   폰은 한 대로 도는 CPU 추론이므로 그 기능은 필요 없다. TLS 는 그대로
+#   rustls + aws-lc-rs(기본 provider)가 맡는다.
+#
+# 주의: 이 크레이트는 워크스페이스 밖(vlm/)에 있고, mistral.rs 는 features 를
+#   명시하지 않은 기본값(default-features = false)으로 쓴다 — "ring" 을 다시
+#   넣으면 폰에서 4B 로드가 같은 자리에서 다시 죽는다.
+mistralrs = { git = "https://github.com/EricLBuehler/mistral.rs", rev = "3de766de0d2742f8362eef532d76f2be354bf9aa", default-features = false }
 anyhow = "1"
 tokio = { version = "1", features = ["rt-multi-thread"] }
 serde_json = "1"

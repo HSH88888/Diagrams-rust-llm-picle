@@ -110,6 +110,22 @@ else
     exit 1
 fi
 
+# ── v2.1.4 결과 확인 — `ring`(ring-allreduce) 기능이 빠진 새 소스인지 문자열로 본다 ──
+#   mistralrs 의 `ring` 은 TLS 가 아니라 여러 기기 분산 기능이다. 그 기능이 켜지면
+#   모델을 올릴 때 RING_CONFIG 환경변수를 요구하며 panic 한다(폰에는 없는 값).
+#   그래서 단계 표시에 runtime v2.1.4 가 박혔는지로 새 소스를 확인한다.
+if grep -a -q "runtime v2.1.4" "$OUT/libdiagramvlm.so"; then
+    echo "==> 확인: runtime v2.1.4 표시 있음"
+else
+    echo "!! 경고: runtime v2.1.4 문자열이 없습니다 — 옛 소스로 빌드된 것 같습니다"
+    exit 1
+fi
+if grep -a -q "RING_CONFIG must be set" "$OUT/libdiagramvlm.so"; then
+    echo "==> 참고: RING_CONFIG 문장이 .so 안에 남아 있습니다 (mistralrs-quant/src/distributed 는"
+    echo "    기능과 상관없이 컴파일되는 모듈입니다 — 남은 것은 링커가 안 지운 문자열일 뿐이고,"
+    echo "    feature ring 이 꺼졌으므로 RingConfig::load() 를 부르는 경로는 없습니다."
+fi
+
 # ── v2.1.3 결과 확인 — TLS 초기화 문(JNI)이 정말 밖으로 나갔는지 심벌로 본다 ──────
 NM="$TC/llvm-nm"
 if [ -x "$NM" ] && "$NM" -D --defined-only "$OUT/libdiagramvlm.so" | grep -q "Java_com_hsh_diagrambrain_NativeVlm_initContext"; then
