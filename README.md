@@ -1,4 +1,4 @@
-# 🧠 Rust LLM Diagram Brain 2.1.0
+# 🧠 Rust LLM Diagram Brain 2.1.1
 
 **순수 Rust(std만, 외부 크레이트 0개)로 읽는 계통도 뇌** — 사진을 넣으면 선을 눅여(누끼)
 상자·기호·**배관 폴리라인**을 뽑고, **진짜 Transformer Encoder**(학습된 25,785개 가중치)가
@@ -22,7 +22,8 @@
 
 ## 받기
 
-- **APK**: `Diagrams-Brain-2.1.0-signed.apk` (versionCode 8 · arm64-v8a · 서명됨 · v2+v3) — 채팅으로 받아 폰에 설치
+- **APK**: `Diagrams-Brain-2.1.1-signed.apk` (versionCode 9 · arm64-v8a · 서명됨 · v2+v3) — 채팅으로 받아 폰에 설치
+  (GitHub Actions 가 Releases 에 올리는 APK 는 서명키 비밀값이 없으면 **서명 없이** 나와 폰에 설치되지 않습니다 — 로컬 서명본을 쓰세요)
 - **자동 빌드**: `.github/workflows/build-apk.yml` — GitHub Actions 에서 엔진 시험 + arm64 `.so` +
 vlm(4B 런타임) + 서명 APK 를 만들어 Release 에 올립니다 (vlm 단계가 실패해도 APK 는 나옵니다).
 - **미리보기 (v2.1.0)**: `diagrams-preview-v210.png` (99% 도면 — 손잡이만), `diagrams-preview-v210-drawer.png`
@@ -56,6 +57,22 @@ vlm(4B 런타임) + 서명 APK 를 만들어 Release 에 올립니다 (vlm 단�
    Qwen3.5-4B 의 native 문맥은 수십만 토큰이라 CPU 폰에서 KV 캐시로만 수 GB 를 잡을 수 있습니다.
    (mistral.rs `3de766de` 의 `mistralrs/src/gguf.rs` 에 있는 메서드임을 원본에서 확인함.)
 8. **서명 v3 까지** — `enableV3Signing = true` (v2 + v3).
+
+## 2.1.1 — 폰에서 4B가 `No home directory.` 로 죽던 문제, 샘플 계통도 제거
+
+1. **원인** — 안드로이드 프로세스에는 `HOME` 이 없습니다. mistral.rs 는 모델을 올리기 전에 HF 토큰을
+   찾으면서(`mistralrs-core/src/utils/tokens.rs` → `pipeline/hf.rs`) `HF_TOKEN_PATH` → `HF_HOME` →
+   `XDG_CACHE_HOME/huggingface` → `~/.cache/huggingface` 순으로 홈을 찾고, 폰에는 셋 다 없어
+   `TokenRetrievalError::HomeDirectoryMissing`("No home directory.")로 멈췄습니다.
+2. **고칩** — 앱이 뜰 때(`AppState.init()`)와 `4B로 읽기` 직전에 `ModelEnv.prepare(modelDir)` 가
+   `android.system.Os.setenv` 로 `HOME`·`HF_HOME`·`XDG_CACHE_HOME`·`XDG_DATA_HOME`·`XDG_CONFIG_HOME`·`TMPDIR`
+   을 모델 폴더 아래로 넣고 그 폴더들(`.hf .cache .local/share .config .tmp`)을 만듭니다. `Os.setenv` 는
+   프로세스의 C `environ` 을 바꾸므로 `.so` 를 다시 빌드하지 않아도 Rust 런타임이 곧바로 봅니다.
+   `vlm/src/lib.rs` 의 `load()` 맨 앞에도 같은 일을 하는 `prepare_env()` 를 두어, 다른 경로로 `.so` 를
+   부를 때(시험·CLI)도 같게 동작합니다.
+3. **샘플 계통도 제거** — 서랍의 `샘플 계통도` 글자 버튼과 `SampleDialog`/`SamplePanel` 창을 지웠습니다.
+   (첫 화면에 도면 한 장을 자동으로 띄우는 것은 그대로 — 사진을 넣으면 대체됩니다.)
+4. **시험** — Rust 26+17 통과, Robolectric 54+2(`ModelEnvTest`: 캐시 폴더 생성·prepare 성공) 통과.
 
 ## 2.0.2 — 2단계 판독에 한국어 회로 해석 + 자동 빌드 워크플로
 
