@@ -43,7 +43,8 @@
 
 ## 받기
 
-- **APK**: `Diagrams-Brain-2.1.3-signed.apk` (versionCode 11 · arm64-v8a · 서명됨 · v2+v3) — 채팅으로 받아 폰에 설치
+- **APK**: `Diagrams-Brain-2.1.4-signed.apk` (versionCode 12 · arm64-v8a · 59.5MB · 서명됨 · v2+v3) — 채팅으로 받아 폰에 설치
+  (GitHub Actions 빌드 `v2.1.4-build7` 도 같은 키로 서명되어 있습니다)
   (GitHub Actions 가 Releases 에 올리는 APK 는 서명키 비밀값이 없으면 **서명 없이** 나와 폰에 설치되지 않습니다 — 로컬 서명본을 쓰세요)
 - **자동 빌드**: `.github/workflows/build-apk.yml` — GitHub Actions 에서 엔진 시험 + arm64 `.so` +
 vlm(4B 런타임) + 서명 APK 를 만들어 Release 에 올립니다 (vlm 단계가 실패해도 APK 는 나옵니다).
